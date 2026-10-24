@@ -25,8 +25,12 @@ const props = withDefaults(
   defineProps<{
     /** Ширина панелі, напр. `"14rem"`. Без неї — за вмістом. */
     width?: string
-    /** Куди відкривати відносно тригера. Автоматично фліпається, якщо не влазить. */
-    placement?: 'bottom-start' | 'bottom' | 'bottom-end' | 'top' | 'right'
+    /**
+     * Куди відкривати відносно тригера. Автоматично фліпається, якщо не влазить.
+     * `top-start` / `top-end` — над тригером, вирівняно за лівим / правим краєм
+     * (кнопка біля краю поля вводу).
+     */
+    placement?: 'bottom-start' | 'bottom' | 'bottom-end' | 'top-start' | 'top' | 'top-end' | 'right'
     disabled?: boolean
     /** Семантика панелі: menu для команд, dialog для складених контролів. */
     panelRole?: 'menu' | 'dialog' | 'none'
@@ -85,7 +89,9 @@ const PLACEMENT: Record<NonNullable<typeof props.placement>, AnchoredPlacement> 
   'bottom-start': 'bottom-start',
   bottom: 'bottom',
   'bottom-end': 'bottom-end',
+  'top-start': 'top-start',
   top: 'top',
+  'top-end': 'top-end',
   right: 'right-start',
 }
 
