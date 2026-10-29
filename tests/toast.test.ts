@@ -357,3 +357,101 @@ describe('UiToaster — пауза всієї черги', () => {
     expect(toast.toasts.value).toHaveLength(0)
   })
 })
+
+describe('UiToaster — тост-посилання', () => {
+  it('клік по картці викликає onClick один раз і закриває тост', async () => {
+    await mount()
+    const onClick = vi.fn()
+    const id = toast.info('Олена згадала вас', { title: 'Дизайн', onClick })
+    await settle()
+    const open = card(id).querySelector<HTMLButtonElement>('.ui-toast-open')!
+    expect(open.textContent).toContain('Олена згадала вас')
+    open.click()
+    await settle()
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(toast.toasts.value).toEqual([])
+  })
+
+  it('хрестик і дії посиланням не є', async () => {
+    await mount()
+    const onClick = vi.fn()
+    const action = vi.fn()
+    const id = toast.info('Нагадування', { duration: 0, onClick, actions: [{ label: 'Приєднатися', onClick: action }] })
+    await settle()
+    card(id).querySelector<HTMLButtonElement>('.ui-toast-action')!.click()
+    expect(action).toHaveBeenCalledTimes(1)
+    card(id).querySelector<HTMLButtonElement>('.ui-toast-close')!.click()
+    await settle()
+    expect(onClick).not.toHaveBeenCalled()
+    expect(toast.toasts.value).toEqual([])
+  })
+
+  it.each([
+    ['свайп', { clientX: 150 }],
+    ['короткий жест убік', { clientX: 120 }],
+    ['вертикальний рух', { clientY: 140 }],
+  ])('%s над текстом не клікає', async (_, move) => {
+    await mount()
+    const onClick = vi.fn()
+    const id = toast.info('Посилання', { duration: 0, onClick })
+    await settle()
+    const open = card(id).querySelector<HTMLButtonElement>('.ui-toast-open')!
+    pointer(open, 'pointerdown', { pointerType: 'mouse' })
+    pointer(window, 'pointermove', { pointerType: 'mouse', ...move })
+    pointer(window, 'pointerup', { pointerType: 'mouse', ...move })
+    open.click()
+    await settle()
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('свайп над текстом закриває картку, як над звичайним тостом', async () => {
+    await mount()
+    const onClick = vi.fn()
+    const id = toast.info('Посилання', { duration: 0, onClick })
+    await settle()
+    pointer(card(id).querySelector('.ui-toast-open')!, 'pointerdown')
+    pointer(window, 'pointermove', { clientX: 160 })
+    pointer(window, 'pointerup', { clientX: 160 })
+    await settle()
+    expect(toast.toasts.value).toEqual([])
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('після закриття з клавіатури фокус іде на хрестик сусіда, а не на його текст', async () => {
+    await mount()
+    const first = toast.info('Перше', { duration: 0, onClick: () => {} })
+    const second = toast.info('Друге', { duration: 0, onClick: () => {} })
+    await settle()
+    const close = card(first).querySelector<HTMLButtonElement>('.ui-toast-close')!
+    close.focus()
+    close.click()
+    await settle()
+    expect(document.activeElement).toBe(card(second).querySelector('.ui-toast-close'))
+  })
+
+  it('живе щонайменше 10 с, а без onClick розмітка без кнопки тексту', async () => {
+    const id = toast.info('Посилання', { onClick: () => {} })
+    expect(toast.toasts.value.find((item) => item.id === id)?.duration).toBe(10_000)
+    await mount()
+    const plain = toast.info('Звичайний')
+    await settle()
+    expect(card(plain).querySelector('.ui-toast-open')).toBeNull()
+    expect(card(plain).classList.contains('ui-toast-link')).toBe(false)
+    expect(card(id).classList.contains('ui-toast-link')).toBe(true)
+  })
+
+  it('update додає й прибирає посилання', async () => {
+    await mount()
+    const id = toast.info('Без посилання', { duration: 0 })
+    await settle()
+    const onClick = vi.fn()
+    toast.update(id, { onClick })
+    await settle()
+    card(id).querySelector<HTMLButtonElement>('.ui-toast-open')!.click()
+    expect(onClick).toHaveBeenCalledTimes(1)
+    const other = toast.info('Ще одне', { duration: 0, onClick })
+    toast.update(other, { onClick: undefined })
+    await settle()
+    expect(card(other).querySelector('.ui-toast-open')).toBeNull()
+  })
+})

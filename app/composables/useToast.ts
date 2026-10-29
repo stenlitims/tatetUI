@@ -28,6 +28,13 @@ export interface ToastOptions {
    * контейнер.
    */
   actions?: ToastAction[]
+  /**
+   * Тост-посилання: клік по картці (поза хрестиком і діями) веде до того,
+   * про що тост, — повідомлення, зустрічі, документа. Після кліку тост
+   * закривається сам. Свайп і вертикальний скрол кліком не вважаються.
+   * Як і з `actions`, тост живе щонайменше 10 с.
+   */
+  onClick?: () => void
 }
 
 export interface Toast {
@@ -36,6 +43,8 @@ export interface Toast {
   message: string
   type: ToastType
   actions?: ToastAction[]
+  /** Клік по картці — див. `ToastOptions.onClick`. */
+  onClick?: () => void
   /** Повна тривалість показу, мс. `0` — без автозакриття. */
   duration: number
 }
@@ -67,9 +76,9 @@ const DEFAULT_DURATION: Record<ToastType, number> = {
  */
 const ACTION_DURATION = 10_000
 
-function defaultDuration(type: ToastType, actions?: ToastAction[]): number {
+function defaultDuration(type: ToastType, actions?: ToastAction[], onClick?: () => void): number {
   const base = DEFAULT_DURATION[type]
-  return actions?.length && base > 0 ? Math.max(base, ACTION_DURATION) : base
+  return (actions?.length || onClick) && base > 0 ? Math.max(base, ACTION_DURATION) : base
 }
 
 /**
@@ -167,13 +176,14 @@ export function useToast() {
 
     const id = toastId++
     const type = options.type ?? 'info'
-    const duration = options.duration ?? defaultDuration(type, options.actions)
+    const duration = options.duration ?? defaultDuration(type, options.actions, options.onClick)
     toasts.value.push({
       id,
       title: options.title,
       message: options.message,
       type,
       actions: options.actions,
+      onClick: options.onClick,
       duration,
     })
 
@@ -195,15 +205,19 @@ export function useToast() {
 
     const type = patch.type ?? current.type
     const actions = 'actions' in patch ? patch.actions : current.actions
+    const onClick = 'onClick' in patch ? patch.onClick : current.onClick
     const duration =
       patch.duration ??
-      (type !== current.type || 'actions' in patch ? defaultDuration(type, actions) : current.duration)
+      (type !== current.type || 'actions' in patch || 'onClick' in patch
+        ? defaultDuration(type, actions, onClick)
+        : current.duration)
     const next: Toast = {
       ...current,
       title: 'title' in patch ? patch.title : current.title,
       message: patch.message ?? current.message,
       type,
       actions,
+      onClick,
       duration,
     }
     toasts.value = toasts.value.map((item) => (item.id === id ? next : item))

@@ -193,9 +193,11 @@ const leaving = new Set<Element>()
 
 function onPointerDown(id: number, event: PointerEvent) {
   if (event.button !== 0 || drag.value || event.isPrimary === false) return
+  // Текст тосту-посилання — теж кнопка, але жест над ним свайпає картку,
+  // як і над звичайним текстом; хрестик і дії свайпу не починають.
   if (
     (event.target as Element).closest(
-      'button, a, input, select, textarea, [contenteditable], [role="button"]',
+      'button:not(.ui-toast-open), a, input, select, textarea, [contenteditable], [role="button"]',
     )
   )
     return
@@ -238,9 +240,28 @@ function resetDrag() {
   }
 }
 
+/*
+ * Тост-посилання: жест, що вже став свайпом чи скролом, кліком не є. click
+ * приходить окремою подією після pointerup — позначка живе до наступного
+ * task і гасить саме його.
+ */
+let suppressedClick: number | null = null
+
+function open(item: Toast) {
+  if (suppressedClick === item.id) return
+  item.onClick?.()
+  dismiss(item.id)
+}
+
 function onPointerEnd(event: PointerEvent) {
   const current = drag.value
   if (current?.pointerId === event.pointerId) {
+    if (current.axis) {
+      suppressedClick = current.id
+      setTimeout(() => {
+        if (suppressedClick === current.id) suppressedClick = null
+      })
+    }
     const dx = event.clientX - current.startX
     if (event.type === 'pointerup' && current.axis === 'x' && Math.abs(dx) >= SWIPE_THRESHOLD) {
       exits.set(current.id, dx)
@@ -357,8 +378,10 @@ watch(
         ? previousIds.indexOf(Number(focusedToast.dataset.toastId))
         : 0
       const nextId = ids[Math.min(Math.max(previousIndex, 0), ids.length - 1)]
+      // Саме хрестик, а не перша кнопка: у тосту-посилання першим іде текст,
+      // і Enter відкрив би те, про що людина ще не вирішила.
       const next = region.value?.querySelector<HTMLElement>(
-        `[data-toast-id="${nextId}"]:not([inert]) button`,
+        `[data-toast-id="${nextId}"]:not([inert]) .ui-toast-close`,
       )
       const target = next ?? returnFocus
       if (target?.isConnected && !target.closest('[inert]')) {
@@ -515,7 +538,10 @@ onBeforeUnmount(() => {
             -->
             <div
               class="ui-toast-card grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 rounded-card border border-line bg-card p-3 text-sm shadow-raised"
-              :class="{ 'is-dragging': drag?.id === toast.id && drag.axis === 'x' }"
+              :class="[
+                toast.onClick ? 'ui-toast-link relative cursor-pointer hover:bg-hover' : '',
+                { 'is-dragging': drag?.id === toast.id && drag.axis === 'x' },
+              ]"
               :style="dragStyle(toast.id)"
               :aria-busy="toast.type === 'loading' || undefined"
               @pointerdown="onPointerDown(toast.id, $event)"
@@ -558,7 +584,27 @@ onBeforeUnmount(() => {
                   <path d="M12 8h.01" />
                 </template>
               </svg>
-              <div class="min-w-0 wrap-anywhere">
+              <!--
+                Тост-посилання: текст — справжня кнопка (Tab, Enter, Space,
+                назва для скрінрідера — сам текст), а її ::after розтягнуто
+                на всю картку, тож клікнути можна будь-де, крім хрестика й
+                дій: вони стоять над ним (z-index). Без onClick розмітка та
+                сама, що й була.
+              -->
+              <button
+                v-if="toast.onClick"
+                type="button"
+                class="ui-toast-open min-w-0 text-start wrap-anywhere"
+                @click="open(toast)"
+              >
+                <span v-if="toast.title" class="block font-semibold text-ink">{{ toast.title }}</span>
+                <span
+                  class="block whitespace-pre-line"
+                  :class="toast.title ? 'mt-0.5 text-muted' : 'text-ink'"
+                  >{{ toast.message }}</span
+                >
+              </button>
+              <div v-else class="min-w-0 wrap-anywhere">
                 <p v-if="toast.title" class="font-semibold text-ink">{{ toast.title }}</p>
                 <p
                   class="whitespace-pre-line"
@@ -689,6 +735,26 @@ onBeforeUnmount(() => {
 .ui-toast-item {
   flex: none;
   min-width: 0;
+}
+
+/* Тост-посилання: невидима кнопка тексту накриває картку; хрестик і дії —
+   над нею. Кільце фокуса — по краю картки, а не тексту. */
+.ui-toast-open {
+  outline: none;
+}
+.ui-toast-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-card);
+}
+.ui-toast-open:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.ui-toast-link .ui-toast-close,
+.ui-toast-link .ui-toast-action {
+  z-index: 1;
 }
 
 /* Вигляд картки — утилітами в шаблоні; тут лише свайп. */
