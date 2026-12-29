@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, useId, useSlots, watch } from 'vue'
+import { uiLocale, uiText } from '~/composables/useUiText'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useAttrs, useId, useSlots, watch } from 'vue'
 import UiCalendar from '~/components/ui/UiCalendar.vue'
+import { useLazyTeleport } from '~/composables/useLazyTeleport'
 import {
   compareDay,
   defaultDateRangePresets,
   isSameDay,
   startOfDay,
   toDateKey,
+  validDate,
   type DateRangePreset,
 } from '~/utils/calendar'
 import {
@@ -23,9 +26,9 @@ import {
   fieldClass,
   helperTextClass,
   labelClass,
+  requiredProxyClass,
   splitFieldAttrs,
   touchTargetClass,
-  type FieldSize,
 } from '~/utils/uiFieldStyles'
 
 // class/style — на обгортку, решта атрибутів — на типовий тригер (з власним
@@ -67,12 +70,12 @@ const props = withDefaults(
     placement?: 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end'
     /** Перший день тижня. `1` — понеділок (uk). */
     weekStartsOn?: 0 | 1
-    /** Локаль підписів. */
+    /** Локаль дат і назв місяців. Типово — мова з `setUiLocale()`, а без неї `uk-UA`. */
     locale?: string
     /** Що вважати «сьогодні» — для детермінізму прередеру й тестів. */
     today?: Date
     /** Висота поля. На мобільному кожен розмір вищий за десктопний. */
-    size?: FieldSize
+    size?: 'sm' | 'md' | 'lg'
     /** Текст помилки. Стан помилки вмикає САМА наявність тексту. */
     error?: string
     /** Підказка під полем. Ховається, коли показано помилку. */
@@ -93,7 +96,6 @@ const props = withDefaults(
     autoClose: true,
     placement: 'bottom-start',
     weekStartsOn: 1,
-    locale: 'uk-UA',
     size: 'md',
     placeholder: 'Оберіть період',
   },
@@ -123,10 +125,22 @@ const triggerBindings = computed(() => (slots.trigger ? {} : fieldAttrs.value.co
 
 const generatedId = useId()
 const fieldId = computed(() => props.id || `${generatedId}-range`)
+const labelId = `${generatedId}-label`
+const valueId = `${generatedId}-value`
 const panelId = `${generatedId}-panel`
 const hintId = computed(() => (props.hint && !props.error ? `${fieldId.value}-hint` : undefined))
 const errorId = computed(() => (props.error ? `${fieldId.value}-error` : undefined))
 const describedBy = computed(() => errorId.value ?? hintId.value)
+
+/*
+ * Назва тригера — підпис разом зі значенням. І `<label for>`, і aria-label
+ * перебивають вміст кнопки: скрінрідер казав лише «Період звіту», а самих дат
+ * не називав.
+ */
+const labelledBy = computed(() => {
+  if (props.label) return `${labelId} ${valueId}`
+  return attrs['aria-label'] ? `${fieldId.value} ${valueId}` : undefined
+})
 
 const hasError = computed(() => !!props.error)
 const isOpen = ref(false)
@@ -135,7 +149,20 @@ const triggerEl = ref<HTMLButtonElement | null>(null)
 const panelEl = ref<HTMLElement | null>(null)
 const calendarEl = ref<InstanceType<typeof UiCalendar> | null>(null)
 
-const todayDate = computed(() => startOfDay(props.today ?? new Date()))
+/*
+ * «Сьогодні» оновлюється з кожним відкриттям. Обчислене один раз, воно
+ * лишалося вчорашнім у вкладці, яку не закривали на ніч, — і «Останні 7 днів»
+ * відставали на день.
+ */
+const now = shallowRef(new Date())
+const todayDate = computed(() => startOfDay(validDate(props.today) ?? now.value))
+
+/** Період із моделі. Зламана дата — те саме, що її немає. */
+const range = computed<DateRange | null>(() => {
+  const start = validDate(props.modelValue?.start)
+  const end = validDate(props.modelValue?.end)
+  return start && end ? { start, end } : null
+})
 
 /* ------------------------------------------------------------------ */
 /*  Кількість місяців                                                 */
@@ -170,18 +197,18 @@ const monthsShown = computed<1 | 2>(() => (isWide.value ? 2 : 1))
 /* ------------------------------------------------------------------ */
 
 const shortFormatter = computed(() =>
-  new Intl.DateTimeFormat(props.locale, { day: '2-digit', month: '2-digit', year: 'numeric' }),
+  new Intl.DateTimeFormat(props.locale || uiLocale(), { day: '2-digit', month: '2-digit', year: 'numeric' }),
 )
 const longFormatter = computed(() =>
-  new Intl.DateTimeFormat(props.locale, { day: 'numeric', month: 'long', year: 'numeric' }),
+  new Intl.DateTimeFormat(props.locale || uiLocale(), { day: 'numeric', month: 'long', year: 'numeric' }),
 )
 
 const triggerText = computed(() => {
-  const range = props.modelValue
-  if (!range) return props.placeholder
+  if (!range.value) return uiText(props.placeholder)
+  const { start, end } = range.value
   const format = props.displayFormat === 'long' ? longFormatter.value : shortFormatter.value
-  if (isSameDay(range.start, range.end)) return format.format(range.start)
-  return `${format.format(range.start)} – ${format.format(range.end)}`
+  if (isSameDay(start, end)) return format.format(start)
+  return `${format.format(start)} – ${format.format(end)}`
 })
 
 /*
@@ -190,7 +217,7 @@ const triggerText = computed(() => {
  * `2026-09-23T21:00:00.000Z`, тобто вчорашнім днем.
  */
 const formValue = computed(() =>
-  props.modelValue ? `${toDateKey(props.modelValue.start)}/${toDateKey(props.modelValue.end)}` : '',
+  range.value ? `${toDateKey(range.value.start)}/${toDateKey(range.value.end)}` : '',
 )
 
 /* ------------------------------------------------------------------ */
@@ -202,24 +229,26 @@ const formValue = computed(() =>
  * «Останні 30 днів», коли min — десять днів тому, означає запропонувати
  * період, який сам календар відхилить.
  */
-const availablePresets = computed(() =>
-  props.presets.filter((preset) => {
+const availablePresets = computed(() => {
+  const min = validDate(props.min)
+  const max = validDate(props.max)
+  return props.presets.filter((preset) => {
     const [start, end] = preset.range(todayDate.value)
-    if (props.min && compareDay(start, props.min) < 0) return false
-    if (props.max && compareDay(end, props.max) > 0) return false
+    if (min && compareDay(start, min) < 0) return false
+    if (max && compareDay(end, max) > 0) return false
     return true
-  }),
-)
+  })
+})
 
 function isActivePreset(preset: DateRangePreset) {
-  const range = props.modelValue
-  if (!range) return false
+  if (!range.value) return false
   const [start, end] = preset.range(todayDate.value)
-  return isSameDay(range.start, start) && isSameDay(range.end, end)
+  return isSameDay(range.value.start, start) && isSameDay(range.value.end, end)
 }
 
 function applyPreset(preset: DateRangePreset) {
   const [start, end] = preset.range(todayDate.value)
+  calendarKey.value += 1
   emit('update:modelValue', { start, end })
   emit('presetSelect', preset)
   if (props.autoClose) close()
@@ -241,9 +270,16 @@ function onPresetsFocusin(event: FocusEvent) {
 /*  Календар                                                          */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Пресет і «Очистити» скасовують і перший клік незавершеного періоду. Якщо
+ * значення при цьому не змінилося, календар нічого не помітить — тому він
+ * створюється заново.
+ */
+const calendarKey = ref(0)
+
 // UiCalendar працює з кортежем — конверсія в один рядок в обидва боки.
 const calendarValue = computed<[Date, Date] | null>(() =>
-  props.modelValue ? [props.modelValue.start, props.modelValue.end] : null,
+  range.value ? [range.value.start, range.value.end] : null,
 )
 
 function onCalendarChange(value: Date | [Date, Date] | null) {
@@ -253,6 +289,7 @@ function onCalendarChange(value: Date | [Date, Date] | null) {
 }
 
 function clear() {
+  calendarKey.value += 1
   emit('update:modelValue', null)
   // Хрестик зникає разом зі значенням — без цього фокус падав на <body>.
   focusTrigger()
@@ -264,8 +301,19 @@ function clear() {
 
 const panelStyle = ref<Record<string, string>>({})
 
+// Власний тригер зі слота не має ref — беремо перший фокусований у корені.
+function triggerNode(): HTMLElement | null {
+  return (
+    triggerEl.value ??
+    rootEl.value?.querySelector<HTMLElement>('button, [href], input:not([type="hidden"]), [tabindex]:not([tabindex="-1"])') ??
+    null
+  )
+}
+
 function updatePosition() {
-  const anchor = triggerEl.value
+  // Без запасного якоря панель власного тригера лишалася без координат —
+  // унизу сторінки, за межами екрана.
+  const anchor = triggerNode() ?? rootEl.value
   if (!anchor || typeof window === 'undefined') return
   const viewport = getVisibleViewport()
   const point = placeAnchoredPanel(anchor.getBoundingClientRect(), panelEl.value, viewport, props.placement, {
@@ -285,16 +333,13 @@ function updatePosition() {
   }
 }
 
-// Власний тригер зі слота не має ref — беремо перший фокусований у корені.
 function focusTrigger() {
-  const target =
-    triggerEl.value ??
-    rootEl.value?.querySelector<HTMLElement>('button, [href], input:not([type="hidden"]), [tabindex]:not([tabindex="-1"])')
-  target?.focus()
+  triggerNode()?.focus()
 }
 
 function open() {
   if (props.disabled || isOpen.value) return
+  now.value = new Date()
   isOpen.value = true
   emit('open')
 }
@@ -316,6 +361,11 @@ function toggle() {
   if (isOpen.value) close()
   else open()
 }
+
+// Форму заблокували на час збереження — календар над вимкненим полем зайвий.
+watch(() => props.disabled, (disabled) => {
+  if (disabled) close()
+})
 
 /*
  * Панель відкрилася — фокус переходить у календар. Без цього клавіатура
@@ -386,11 +436,10 @@ function onPanelKeydown(event: KeyboardEvent) {
   close()
 }
 
-const teleportReady = ref(false)
-onMounted(() => {
-  teleportReady.value = true
-  document.addEventListener('pointerdown', onDocumentPointerDown, true)
-})
+// Teleport — з першим відкриттям; на відході сторінки в <KeepAlive> панель
+// закривається.
+const teleportReady = useLazyTeleport(() => isOpen.value, () => close(false))
+onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown, true))
 
 onBeforeUnmount(() => {
   wideQuery?.removeEventListener('change', syncWide)
@@ -405,7 +454,7 @@ const triggerClasses = computed(() =>
     disabled: props.disabled,
     // Кнопка очищення з'являється поверх правого краю — під неї потрібне
     // місце, і воно має пережити md-брейкпоінт (див. fieldClass).
-    padRight: props.clearable && props.modelValue ? 'pr-10' : undefined,
+    padRight: props.clearable && range.value ? 'pr-10' : undefined,
     extra: 'text-left flex items-center gap-2',
   }),
 )
@@ -416,13 +465,13 @@ defineExpose({
   /** Закриває панель. */
   close,
   /** Ставить фокус на тригер. */
-  focus: () => triggerEl.value?.focus(),
+  focus: focusTrigger,
 })
 </script>
 
 <template>
   <div ref="rootEl" v-bind="rootBindings" @focusout="onFocusOut" @keydown="onEscape">
-    <label v-if="label" :for="fieldId" :class="labelClass">
+    <label v-if="label" :id="labelId" :for="fieldId" :class="labelClass">
       {{ label }}
       <span v-if="required" class="text-danger" aria-hidden="true">*</span>
     </label>
@@ -439,6 +488,7 @@ defineExpose({
           :aria-expanded="isOpen"
           :aria-controls="isOpen ? panelId : undefined"
           :aria-invalid="hasError || undefined"
+          :aria-labelledby="labelledBy"
           :aria-describedby="describedBy"
           :class="triggerClasses"
           v-bind="triggerBindings"
@@ -448,33 +498,44 @@ defineExpose({
             <rect x="3" y="5" width="18" height="16" rx="2" stroke="currentColor" stroke-width="2" />
             <path d="M8 3v4M16 3v4M3 10h18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
           </svg>
-          <span class="truncate" :class="modelValue ? 'text-ink' : 'text-muted'">{{ triggerText }}</span>
+          <span :id="valueId" class="truncate" :class="range ? 'text-ink' : 'text-muted'">{{ triggerText }}</span>
         </button>
 
         <button
-          v-if="clearable && modelValue && !disabled"
+          v-if="clearable && range && !disabled"
           type="button"
           :class="['absolute right-1.5 top-1/2 -translate-y-1/2', clearButtonClass]"
-          aria-label="Очистити період"
+          :aria-label="uiText('Очистити період')"
           @click="clear"
         >
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
           </svg>
         </button>
+
+        <!-- Нативна перевірка `required` — див. requiredProxyClass. -->
+        <input
+          v-if="required && !disabled && !range"
+          :class="requiredProxyClass"
+          tabindex="-1"
+          aria-hidden="true"
+          required
+          value=""
+          @focus="triggerEl?.focus()"
+        />
       </div>
     </slot>
 
-    <input v-if="name" type="hidden" :name="name" :value="formValue">
+    <input v-if="name" type="hidden" :name="name" :value="formValue" :disabled="disabled">
 
-    <Teleport v-if="teleportReady" to="body">
+    <Teleport to="body" :disabled="!teleportReady">
       <Transition v-bind="dropdownTransitionProps">
         <div
           v-if="isOpen"
           :id="panelId"
           ref="panelEl"
           role="dialog"
-          :aria-label="label || 'Вибір періоду'"
+          :aria-label="label || uiText('Вибір періоду')"
           class="fixed rounded-overlay border border-line bg-dropdown p-3 shadow-overlay"
           :style="panelStyle"
           @keydown="onPanelKeydown"
@@ -513,12 +574,13 @@ defineExpose({
                 @click="applyPreset(preset)"
               >
                 <slot name="preset" :preset="preset" :active="isActivePreset(preset)">
-                  {{ preset.label }}
+                  {{ uiText(preset.label) }}
                 </slot>
               </button>
             </div>
 
             <UiCalendar
+              :key="calendarKey"
               ref="calendarEl"
               mode="range"
               :model-value="calendarValue"
@@ -528,8 +590,7 @@ defineExpose({
               :disabled-date="disabledDate"
               :week-starts-on="weekStartsOn"
               :locale="locale"
-              :today="today"
-              aria-label="Вибір періоду"
+              :today="todayDate"
               @update:model-value="onCalendarChange"
             />
           </div>

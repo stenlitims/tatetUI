@@ -14,7 +14,7 @@ const main = ref('')
 -->
 <template>
   <div class="flex flex-col gap-4">
-    <UiTextarea v-model="quick" size="sm" :rows="2" placeholder="Швидкий коментар (sm)…" />
+    <UiTextarea v-model="quick" size="sm" :rows="2" aria-label="Швидкий коментар" placeholder="Швидкий коментар (sm)…" />
     <UiTextarea v-model="standard" size="md" :rows="3" label="Опис (md)" placeholder="Типове поле…" />
     <UiTextarea v-model="main" size="lg" :rows="4" label="Текст листа (lg)" placeholder="Головне поле сторінки…" />
   </div>

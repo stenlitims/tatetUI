@@ -29,8 +29,11 @@ function applyDomLock(): void {
   const html = document.documentElement
 
   const scrollY = window.scrollY
-  // innerWidth - clientWidth = ширина класичного скролбара (на мобільних 0).
-  const scrollbarWidth = window.innerWidth - html.clientWidth
+  const widthBefore = body.getBoundingClientRect().width
+  // overflow з <body> діє на все вікно, лише поки в <html> свого немає. З ним
+  // (`overflow-x: hidden`, `overflow-y: scroll`) сам <body> ставав областю
+  // прокрутки, і липка шапка сторінки їхала за верхній край разом із ним.
+  const ownsViewport = window.getComputedStyle(html).overflow === 'visible'
 
   const previous = {
     position: body.style.position,
@@ -50,10 +53,14 @@ function applyDomLock(): void {
   body.style.left = '0'
   body.style.right = '0'
   body.style.width = '100%'
-  body.style.overflow = 'hidden'
-  if (scrollbarWidth > 0) {
+  if (ownsViewport) body.style.overflow = 'hidden'
+  // Міряємо, на скільки ширшим став <body>, а не ширину скролбара: з
+  // `overflow-y: scroll` чи `scrollbar-gutter: stable` його місце лишається
+  // зайнятим, і компенсація сама зсувала б сторінку.
+  const freed = body.getBoundingClientRect().width - widthBefore
+  if (freed > 0) {
     const currentPadding = Number.parseFloat(window.getComputedStyle(body).paddingRight) || 0
-    body.style.paddingRight = `${currentPadding + scrollbarWidth}px`
+    body.style.paddingRight = `${currentPadding + freed}px`
   }
   body.dataset.overlayScrollLocked = 'true'
 

@@ -270,8 +270,8 @@ describe('UiPagination', () => {
   it('вимкнена пагінація має вимкнений вигляд і на номерах, без hover', async () => {
     await mountPager(4)
     const number = pageButton('3')
-    expect(number.className).toContain('disabled:opacity-40')
-    expect(number.className).toContain('not-disabled:hover:bg-hover')
+    expect(number.className).toContain('aria-disabled:opacity-40')
+    expect(number.className).toContain('not-aria-disabled:hover:bg-hover')
     expect(number.className).not.toMatch(/(^|\s)hover:bg-hover/)
     expect(number.className).toContain(TOUCH_ZONE)
   })

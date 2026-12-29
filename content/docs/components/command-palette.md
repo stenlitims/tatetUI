@@ -3,12 +3,16 @@ title: CommandPalette
 description: ⌘K-палітра команд із пошуком, групами та глобальним хоткеєм Ctrl+K / Cmd+K.
 component: UiCommandPalette
 dependsOn:
+  - app/composables/useLazyTeleport.ts
   - app/composables/useOverlayStack.ts
   - app/composables/useScrollLock.ts
   - app/composables/useFocusTrap.ts
   - app/composables/useReducedMotion.ts
   - app/utils/uiFieldStyles.ts
+  - app/utils/listSearch.ts
+  - app/utils/pointerMoved.ts
   - app/components/ui/UiKbd.vue
+  - app/composables/useUiText.ts
 emitDescriptions:
   update:modelValue: Зміна стану відкриття. Використовуйте через `v-model`.
   select: Обрано команду. У payload приходять `groupId` та `item` — id групи й елемента, не їхні назви.
@@ -49,6 +53,25 @@ order: 41
 Коли команд багато і вони ростуть — групи плюс фільтр масштабуються краще,
 ніж вкладені меню.
 
+## Пошук на сервері
+
+Палітра фільтрує `groups` за назвою. Коли клієнтів чи документи шукає сервер —
+за телефоном, номером, кодом, — локальний фільтр ховав би знайдене.
+`server-search` його вимикає: палітра показує `groups` як є.
+
+```vue
+<UiCommandPalette
+  v-model="open"
+  :groups="results"
+  server-search
+  @search="searchEverything"
+/>
+```
+
+`groups` можна оновлювати й у відкритій палітрі. Підсвітка тримається за
+команду, а не за номер рядка, тож Enter виконає саме ту, яку обрали. Новий
+запит починає знову з першого рядка.
+
 ## Коли НЕ використовувати
 
 Якщо команд три і вони видимі кнопками на екрані — палітра лише додає
@@ -70,12 +93,15 @@ order: 41
 порожнім рядком: споживач з асинхронним пошуком інакше показав би під
 порожнім полем результати старого запиту.
 
+Клік по заголовку групи чи порожньому місцю панелі не забирає фокус із пошуку:
+стрілки й Enter працюють далі.
+
 Фокус утримується всередині панелі, а при закритті повертається на елемент,
 з якого палітру відкрили. При відкритті фокус отримує **поле пошуку** — на
 відміну від `UiModal`, де типово фокусується сама панель.
 
 ## Портування
 
-Ті самі чотири композабли overlay-ядра, що й для `UiModal`, плюс
-`uiFieldStyles` для стилю поля пошуку. Якщо в проєкті вже є `UiModal`,
+Ті самі композабли overlay-ядра, що й для `UiModal`, плюс `uiFieldStyles`
+для стилю поля пошуку й дві дрібні утиліти списку. Якщо в проєкті вже є `UiModal`,
 копіювати композабли удруге не потрібно.

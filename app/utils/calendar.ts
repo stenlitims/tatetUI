@@ -25,6 +25,17 @@ export interface DateRangePreset {
   range: (today: Date) => [Date, Date]
 }
 
+/**
+ * Дата або `null`, якщо її немає чи вона зламана (`new Date('31.02')`).
+ *
+ * `Invalid Date` — теж об'єкт Date і проходить перевірку типів, а
+ * `Intl.DateTimeFormat` на ньому кидає RangeError: одне погане значення з
+ * сервера валило всю сторінку.
+ */
+export function validDate(value: unknown): Date | null {
+  return value instanceof Date && !Number.isNaN(value.getTime()) ? value : null
+}
+
 /** Опівніч того самого дня за локальним часом. */
 export function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate())
@@ -121,7 +132,7 @@ export function isoWeekNumber(date: Date): number {
 }
 
 /** Затискає дату в межі, якщо вони задані. */
-export function clampDate(date: Date, min?: Date, max?: Date): Date {
+export function clampDate(date: Date, min?: Date | null, max?: Date | null): Date {
   if (min && compareDay(date, min) < 0) return startOfDay(min)
   if (max && compareDay(date, max) > 0) return startOfDay(max)
   return startOfDay(date)

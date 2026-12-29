@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type CSSProperties, type Ref } from 'vue'
-import { bindSwipe, swipeBackCommits } from '~/utils/swipe'
+import { bindSwipe, inHorizontalScroll, swipeBackCommits } from '~/utils/swipe'
 import { readDurationToken, useReducedMotion } from './useReducedMotion'
 
 /** На скільки (% ширини) нижній екран відступає під верхній — як у iOS. */
@@ -172,7 +172,10 @@ export function useSwipeStack(opts: SwipeStackOptions) {
       unbind = el
         ? bindSwipe(el, {
             direction: 'right',
-            canStart: () => opts.open.value && !settling.value && (opts.canStart?.() ?? true),
+            // Над кодом чи вкладками палець прокручує вбік: інакше екран встигав
+            // смикнутися, перш ніж браузер забере дотик собі.
+            canStart: (event) =>
+              opts.open.value && !settling.value && !inHorizontalScroll(event.target, el) && (opts.canStart?.() ?? true),
             onStart: () => {
               width.value = el.clientWidth || window.innerWidth
               covered.value = false

@@ -72,9 +72,7 @@ function reject() {
       >
         <span class="sr-only">Обрати всі замовлення</span>
       </UiCheckbox>
-      <!-- m-0: демо живе всередині .docs-prose, і відступи прозового h3
-           (2em згори) зсували б назву нижче за чекбокс і лічильник. -->
-      <h3 :id="titleId" class="m-0 min-w-0 flex-1 truncate text-sm font-semibold text-ink">Нові замовлення</h3>
+      <h3 :id="titleId" class="min-w-0 flex-1 truncate text-sm font-semibold text-ink">Нові замовлення</h3>
       <span class="text-sm tabular-nums text-muted">{{ orders.length }}</span>
     </header>
 

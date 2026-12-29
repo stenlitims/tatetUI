@@ -16,7 +16,7 @@ const selected = ref<string[]>(['editor'])
 </script>
 
 <template>
-  <div class="max-w-md">
+  <div class="w-full max-w-md">
     <UiMultiSelect v-model="selected" :options="options" label="Ролі користувача" />
     <p class="mt-2 text-xs text-muted">Обрано: {{ selected.join(', ') || '—' }}</p>
   </div>

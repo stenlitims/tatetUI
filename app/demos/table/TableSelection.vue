@@ -54,6 +54,7 @@ function bulkArchive() {
       selectable
       :selectable-row="(item) => !item.locked"
       mobile-cards
+      aria-label="Угоди"
     >
       <template #selection-actions="{ clear }">
         <UiButton size="sm" variant="soft" @click="bulkArchive">Заархівувати</UiButton>

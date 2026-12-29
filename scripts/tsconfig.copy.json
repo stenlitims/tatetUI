@@ -1,0 +1,26 @@
+{
+  // Проєкт, куди копіюють компоненти: `npm create vite` із шаблоном vue-ts.
+  // Автоімпорту немає, невикористана змінна — помилка збірки, ES2023 у типах
+  // відсутній. Під tsconfig від Nuxt нічого з цього не видно.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "jsx": "preserve",
+    "skipLibCheck": true,
+    "paths": {
+      "~/*": ["../app/*"],
+      "#components": ["./copy-components.d.ts"]
+    }
+  },
+  "include": ["../app/components/ui/**/*", "../app/demos/**/*"]
+}

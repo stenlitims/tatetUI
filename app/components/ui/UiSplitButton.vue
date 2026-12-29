@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '~/composables/useUiText'
 import { computed, ref, useSlots } from 'vue'
 import UiButton from '~/components/ui/UiButton.vue'
 import UiMenu from '~/components/ui/UiMenu.vue'
@@ -42,7 +43,7 @@ const props = withDefaults(
     /** Доступна назва каретки — власного тексту вона не має. */
     menuLabel?: string
     /** Куди відкривати меню. Проксується в `UiMenu`. */
-    placement?: 'bottom-start' | 'bottom' | 'bottom-end' | 'top' | 'right'
+    placement?: 'bottom-start' | 'bottom' | 'bottom-end' | 'top-start' | 'top' | 'top-end' | 'right'
     /** Ширина панелі меню, напр. `"14rem"`. */
     menuWidth?: string
     disabled?: boolean
@@ -84,9 +85,12 @@ const primaryEl = ref<InstanceType<typeof UiButton> | null>(null)
  * видимий стик на `solid`. Тому в головної зрізаний правий край, у каретки
  * — лівий, і каретка підтягнута на -1px. `focus-visible:z-10` обов'язковий:
  * без нього сусідка підрізає кільце фокуса.
+ *
+ * Вузький паддінг каретки заданий стилем, а не класом: `px-2` стоїть у
+ * згенерованому CSS раніше за `px-4` із розміру UiButton і програвав йому.
  */
 const PRIMARY_SEAM = 'relative rounded-r-none focus-visible:z-10'
-const CARET_SEAM = 'relative -ml-px rounded-l-none px-2 focus-visible:z-10'
+const CARET_SEAM = 'relative -ml-px rounded-l-none focus-visible:z-10'
 
 const hasMenu = computed(() => props.items.length > 0 || !!slots.menu)
 const caretDisabled = computed(() => props.disabled || props.menuDisabled || !hasMenu.value)
@@ -105,19 +109,19 @@ defineExpose({
 
 <template>
   <!--
-    Обидві кнопки живуть усередині слота `trigger` UiMenu — інакше головна
-    кнопка не дістала б `toggle`, а APG вимагає, щоб ArrowDown на ній теж
-    відкривав меню. `triggerAttrs` при цьому йде ЛИШЕ на каретку: це вона
-    керує панеллю, а не група.
+    Обидві кнопки живуть усередині слота `trigger` UiMenu: стрілку вниз він
+    ловить на всьому тригері, тож вона відкриває меню й з головної кнопки
+    (APG). `triggerAttrs` при цьому йде ЛИШЕ на каретку: це вона керує
+    панеллю, а не група.
   -->
   <UiMenu
     :placement="placement"
     :width="menuWidth"
     :disabled="caretDisabled"
-    :aria-label="menuLabel"
+    :aria-label="uiText(menuLabel)"
   >
     <template #trigger="{ toggle, triggerAttrs }">
-      <div role="group" :aria-label="groupLabel" class="inline-flex items-stretch">
+      <div role="group" :aria-label="uiText(groupLabel)" class="inline-flex items-stretch">
         <UiButton
           ref="primaryEl"
           :variant="variant"
@@ -128,7 +132,6 @@ defineExpose({
           :type="to ? undefined : type"
           :class="PRIMARY_SEAM"
           @click="emit('click', $event)"
-          @keydown.down.prevent="caretDisabled ? undefined : toggle()"
         >
           <template v-if="$slots.leading" #leading>
             <slot name="leading" />
@@ -140,8 +143,9 @@ defineExpose({
           :variant="variant"
           :size="size"
           :disabled="caretDisabled"
-          :aria-label="menuLabel"
+          :aria-label="uiText(menuLabel)"
           :class="CARET_SEAM"
+          :style="{ paddingInline: '0.5rem' }"
           v-bind="triggerAttrs"
           @click="toggle"
         >
@@ -160,7 +164,7 @@ defineExpose({
           type="button"
           role="menuitem"
           :disabled="item.disabled"
-          :class="[menuItemClass, 'rounded-control', item.danger ? 'text-danger' : 'text-ink']"
+          :class="[menuItemClass, item.danger ? 'text-danger' : 'text-ink']"
           @click="choose(item, toggle)"
         >
           <span class="min-w-0">

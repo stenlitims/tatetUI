@@ -12,6 +12,8 @@ export function matchesAccept(file: File, accept: string): boolean {
   const type = file.type.toLowerCase()
   return rules.some((rule) => {
     if (!rule) return false
+    // «Будь-який тип» пишуть і так. Без цього рядка він не збігався ні з чим.
+    if (rule === '*' || rule === '*/*') return true
     if (rule.startsWith('.')) return name.endsWith(rule)
     if (rule.endsWith('/*')) return type.startsWith(rule.slice(0, -1))
     return type === rule

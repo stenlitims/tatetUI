@@ -1,20 +1,21 @@
 <script setup lang="ts">
 import { uiText } from '~/composables/useUiText'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { useLazyTeleport } from '~/composables/useLazyTeleport'
 import { focusNextAfter, getTabbable } from '~/composables/useFocusTrap'
-import { useFloatingLayer } from '~/composables/useOverlayStack'
+import { swallowClicks, useFloatingLayer } from '~/composables/useOverlayStack'
 import {
-  computeAnchoredPanelPosition,
   getOverlayChildZIndex,
   getVisibleViewport,
   listenViewportChanges,
+  observePanelSize,
+  placeAnchoredPanel,
   viewportMaxWidth,
 } from '~/utils/overlayPosition'
 
 const props = withDefaults(
   defineProps<{
-    /** Відкрито. Використовуйте через `v-model`. */
+    /** Відкрито. Через `v-model`; без нього картка тримає стан сама. */
     modelValue?: boolean
     /** Бажана позиція картки. Не вміщається — перевертається. */
     placement?: 'bottom-start' | 'bottom' | 'bottom-end' | 'top-start' | 'top' | 'top-end' | 'left' | 'right'
@@ -35,7 +36,7 @@ const props = withDefaults(
     ariaLabel?: string
   }>(),
   {
-    modelValue: false,
+    modelValue: undefined,
     placement: 'bottom-start',
     openDelay: 400,
     closeDelay: 250,
@@ -76,9 +77,21 @@ defineSlots<{
 const rootEl = ref<HTMLElement | null>(null)
 const triggerEl = ref<HTMLElement | null>(null)
 const panelEl = ref<HTMLElement | null>(null)
+
+const innerOpen = shallowRef(false)
+const isOpen = computed(() => props.modelValue ?? innerOpen.value)
+
+function setOpen(value: boolean) {
+  innerOpen.value = value
+  emit('update:modelValue', value)
+}
+
 // Teleport — з першим відкриттям, без повторного рендеру після монтування.
-const teleportReady = useLazyTeleport(() => props.modelValue)
+const teleportReady = useLazyTeleport(() => isOpen.value, () => setOpen(false))
+// Курсор над карткою і фокус у ній — нарізно: за спільного прапорця клік по
+// тексту забирав фокус із кнопки, і картка закривалася просто під курсором.
 const panelHovered = shallowRef(false)
+const panelFocused = shallowRef(false)
 const triggerFocused = shallowRef(false)
 const position = shallowRef<Record<string, string>>({ top: '0px', left: '0px', zIndex: '1100' })
 const panelId = `${useId()}-hover-card`
@@ -94,20 +107,15 @@ let closeTimer: number | null = null
  */
 const layer = useFloatingLayer({
   elements: () => [rootEl.value, triggerEl.value, panelEl.value],
-  onEscape: () => {
-    const focusInside = !!panelEl.value?.contains(document.activeElement)
-    close()
-    // Фокус був у картці, що зараз зникне, — повертаємо його на тригер.
-    if (focusInside) triggerEl.value?.focus()
-  },
-  onPointerDownOutside: () => close(),
+  onEscape: () => close(),
+  onPointerDownOutside: () => close(false),
   passive: true,
 })
 
 const triggerAttrs = computed(() => ({
-  'aria-expanded': props.modelValue,
-  'aria-controls': props.modelValue ? panelId : undefined,
-  'aria-describedby': props.modelValue ? panelId : undefined,
+  'aria-expanded': isOpen.value,
+  'aria-controls': isOpen.value ? panelId : undefined,
+  'aria-describedby': isOpen.value ? panelId : undefined,
   onMouseenter: onTriggerMouseenter,
   onMouseleave: scheduleClose,
   onFocus: onTriggerFocus,
@@ -122,21 +130,26 @@ function clearTimers() {
   closeTimer = null
 }
 
+function findTrigger() {
+  return rootEl.value?.querySelector<HTMLElement>('a, button, [tabindex]') ?? null
+}
+
 function updatePosition() {
-  const trigger = triggerEl.value
+  // Відкрили через `v-model`: на тригер іще не наводили, і без пошуку картка
+  // лишалася в лівому верхньому куті вікна.
+  const trigger = (triggerEl.value ??= findTrigger())
   if (!trigger || typeof window === 'undefined') return
   const rect = trigger.getBoundingClientRect()
   const viewport = getVisibleViewport()
-  const point = computeAnchoredPanelPosition(
-    rect,
-    { width: panelEl.value?.offsetWidth || 320, height: panelEl.value?.offsetHeight || 160 },
-    viewport,
-    props.placement,
-  )
+  const point = placeAnchoredPanel(rect, panelEl.value, viewport, props.placement, {
+    fallback: { width: 320, height: 160 },
+  })
   position.value = {
     top: `${Math.round(point.top)}px`,
     left: `${Math.round(point.left)}px`,
     maxWidth: viewportMaxWidth(viewport),
+    // Вища за місце до краю картка прокручується, а не ховає низ за вікном.
+    ...(point.fits ? {} : { maxHeight: `${Math.floor(point.maxHeight)}px`, overflowY: 'auto' }),
     zIndex: String(getOverlayChildZIndex(trigger)),
   }
 }
@@ -147,14 +160,14 @@ function updatePosition() {
  * змушувала браузер перераховувати розкладку на кожен тік скролу.
  */
 function onViewportChange() {
-  if (props.modelValue) updatePosition()
+  if (isOpen.value) updatePosition()
 }
 
 async function open() {
   if (props.disabled) return
   clearTimers()
-  if (!props.modelValue) {
-    emit('update:modelValue', true)
+  if (!isOpen.value) {
+    setOpen(true)
     emit('open')
   }
   await nextTick()
@@ -163,21 +176,44 @@ async function open() {
   updatePosition()
 }
 
-function close() {
+/** Натиснули «повз» — фокус іде туди, куди натиснули, а не на тригер. */
+let restoreFocus = true
+
+function close(restore = true) {
   clearTimers()
-  if (!props.modelValue) return
-  emit('update:modelValue', false)
+  if (!isOpen.value) return
+  restoreFocus = restore
+  setOpen(false)
   emit('close')
+  // Після подій, а не до них: інакше скидання випередило б перерахунок.
+  void nextTick(() => (restoreFocus = true))
+}
+
+let returningFocus = false
+
+/** Фокус був у картці, що зникає, — на тригер, і картку це не відкриває знову. */
+function returnFocus() {
+  // За id, а не за ref: картка вже згасає, і ref порожній.
+  if (!restoreFocus || !document.getElementById(panelId)?.contains(document.activeElement)) return
+  returningFocus = true
+  triggerEl.value?.focus()
+  returningFocus = false
 }
 
 function scheduleOpen() {
-  if (props.disabled || props.modelValue) return
+  if (props.disabled) return
+  // Курсор повернувся на тригер раніше, ніж картка сховалася, — вона лишається.
   clearTimers()
+  if (isOpen.value) return
   openTimer = window.setTimeout(() => void open(), Math.max(0, props.openDelay))
 }
 
+function isHeld() {
+  return triggerFocused.value || panelHovered.value || panelFocused.value
+}
+
 function scheduleClose() {
-  if (triggerFocused.value || panelHovered.value) return
+  if (isHeld()) return
   // Курсор пішов раніше, ніж минула затримка показу, — картка не має
   // з'явитися, коли людина вже проїхала далі. Раніше відкладене відкриття
   // ще й скасовувало відкладене закриття, і картка лишалася висіти назавжди.
@@ -188,7 +224,7 @@ function scheduleClose() {
   if (closeTimer !== null) window.clearTimeout(closeTimer)
   closeTimer = window.setTimeout(() => {
     closeTimer = null
-    if (!triggerFocused.value && !panelHovered.value) close()
+    if (!isHeld()) close()
   }, Math.max(0, props.closeDelay))
 }
 
@@ -210,10 +246,15 @@ function fromTouch(event: Event) {
   return event.timeStamp - lastTouchAt < 1000
 }
 
+/** Фокус від кліку мишею картку не тримає: курсор пішов, а вона лишалася висіти. */
+function isKeyboardFocus(event: FocusEvent) {
+  return event.target instanceof Element && event.target.matches(':focus-visible')
+}
+
 function onTriggerFocus(event: FocusEvent) {
   triggerEl.value = event.currentTarget as HTMLElement
-  triggerFocused.value = true
-  if (!fromTouch(event)) scheduleOpen()
+  triggerFocused.value = isKeyboardFocus(event)
+  if (triggerFocused.value && !returningFocus && !fromTouch(event)) scheduleOpen()
 }
 
 function onTriggerMouseenter(event: MouseEvent) {
@@ -235,7 +276,7 @@ function onTriggerBlur() {
  * посилань застрягав би в кожній картці.
  */
 function onTriggerKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Tab' || event.shiftKey || !props.modelValue || !panelEl.value) return
+  if (event.key !== 'Tab' || event.shiftKey || !isOpen.value || !panelEl.value) return
   const first = getTabbable(panelEl.value)[0]
   if (!first) return
   event.preventDefault()
@@ -259,7 +300,7 @@ function onPanelKeydown(event: KeyboardEvent) {
   if (items.length && active !== items[items.length - 1]) return
   // Далі — те, що йде за тригером на сторінці, а не кінець документа.
   event.preventDefault()
-  close()
+  close(false)
   if (trigger && !focusNextAfter(trigger, [panel])) trigger.focus()
 }
 
@@ -273,44 +314,87 @@ function onPanelLeave() {
   scheduleClose()
 }
 
+function onPanelFocusin(event: FocusEvent) {
+  panelFocused.value = isKeyboardFocus(event)
+  if (panelFocused.value) clearTimers()
+}
+
+function onPanelFocusout(event: FocusEvent) {
+  if (event.relatedTarget instanceof Node && panelEl.value?.contains(event.relatedTarget)) return
+  panelFocused.value = false
+  scheduleClose()
+}
+
 function onRootMouseenter(event: MouseEvent) {
   if (fromTouch(event)) return
-  triggerEl.value = rootEl.value?.querySelector<HTMLElement>('a, button, [tabindex]')
+  triggerEl.value = findTrigger()
     ?? (event.target instanceof HTMLElement ? event.target : rootEl.value)
   scheduleOpen()
 }
 
-watch(() => props.modelValue, async (visible) => {
-  if (!visible) {
-    layer.deactivate()
-    return
-  }
+async function onOpened() {
   layer.activate()
   await nextTick()
   updatePosition()
+}
+
+watch(isOpen, (visible) => {
+  if (visible) return void onOpened()
+  layer.deactivate()
+  // Елемент, що зник під курсором, mouseleave не шле — без скидання наступна
+  // картка вважала б, що курсор досі на ній, і не закрилася б.
+  panelHovered.value = false
+  panelFocused.value = false
+})
+
+// `post` — раніше за будь-який nextTick: діалог, відкритий із картки, саме там
+// запам'ятовує, куди повернути фокус, і має побачити тригер, а не її кнопку.
+watch(isOpen, (visible) => {
+  if (!visible) returnFocus()
+}, { flush: 'post' })
+
+watch(() => props.disabled, (disabled) => {
+  if (disabled) close()
+})
+
+// Дані, підвантажені у відкриту картку, інакше йшли б за нижній край вікна.
+let stopPanelSize: (() => void) | null = null
+watch(panelEl, (panel) => {
+  stopPanelSize?.()
+  stopPanelSize = panel ? observePanelSize(panel, updatePosition) : null
 })
 
 // Слухачі вікна — лише поки картку видно.
-watch(() => props.modelValue, (visible) => {
+watch(isOpen, (visible) => {
   stopViewport?.()
   stopViewport = visible ? listenViewportChanges(onViewportChange) : null
 }, { immediate: true })
 
 onMounted(() => {
-  if (props.modelValue) layer.activate()
+  if (isOpen.value) void onOpened()
 })
+
+// Перехід за посиланням швидший за затримку показу: на сторінці під KeepAlive
+// картка відкрилася б уже після неї й зустріла б на поверненні.
+onDeactivated(clearTimers)
 
 onBeforeUnmount(() => {
   clearTimers()
   stopViewport?.()
+  stopPanelSize?.()
 })
 
-defineExpose({ open, close })
+defineExpose({
+  /** Показує картку одразу, без затримки. */
+  open,
+  /** Ховає картку. `close(false)` не повертає фокус на тригер. */
+  close,
+})
 </script>
 
 <template>
   <span ref="rootEl" class="contents" @mouseenter="onRootMouseenter" @touchstart.passive="onRootTouchstart">
-    <slot name="trigger" :open="modelValue" :trigger-attrs="triggerAttrs" />
+    <slot name="trigger" :open="isOpen" :trigger-attrs="triggerAttrs" />
   </span>
 
   <Teleport to="body" :disabled="!teleportReady">
@@ -319,9 +403,10 @@ defineExpose({ open, close })
       enter-from-class="translate-y-1 scale-[0.98] opacity-0"
       leave-active-class="transition duration-(--duration-fast) ease-in"
       leave-to-class="translate-y-1 scale-[0.98] opacity-0"
+      @before-leave="swallowClicks"
     >
       <div
-        v-if="modelValue"
+        v-if="isOpen"
         :id="panelId"
         ref="panelEl"
         role="dialog"
@@ -331,11 +416,11 @@ defineExpose({ open, close })
         :style="{ ...position, width }"
         @mouseenter="onPanelEnter"
         @mouseleave="onPanelLeave"
-        @focusin="onPanelEnter"
-        @focusout="onPanelLeave"
+        @focusin="onPanelFocusin"
+        @focusout="onPanelFocusout"
         @keydown="onPanelKeydown"
       >
-        <slot :close="close" />
+        <slot :close="() => close()" />
       </div>
     </Transition>
   </Teleport>

@@ -27,13 +27,13 @@ function save() {
   <div class="w-full max-w-lg">
     <div class="space-y-4 rounded-card border border-line bg-card p-5">
       <UiInput v-model="draft.name" label="Назва магазину" />
-      <div class="flex items-center justify-between gap-4">
-        <div>
-          <p class="text-sm font-medium text-ink">Публічний профіль</p>
-          <p class="text-xs text-muted">Покупці бачать сторінку магазину в каталозі</p>
-        </div>
+      <label class="flex items-center justify-between gap-4">
+        <span>
+          <span class="block text-sm font-medium text-ink">Публічний профіль</span>
+          <span class="block text-xs text-muted">Покупці бачать сторінку магазину в каталозі</span>
+        </span>
         <UiSwitch v-model="draft.publicProfile" label="Публічний профіль" />
-      </div>
+      </label>
     </div>
 
     <UiActionBar :open="dirty" label="Незбережені зміни" aria-label="Незбережені зміни" @dismiss="discard">

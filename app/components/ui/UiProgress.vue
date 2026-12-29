@@ -9,8 +9,10 @@ const props = withDefaults(
     max?: number
     /** Товщина смуги. */
     size?: 'sm' | 'md'
-    /** Доступна назва. Обов'язкова, якщо поруч немає видимого підпису. */
+    /** Підпис над смугою. Він же — доступна назва. */
     label?: string
+    /** Доступна назва, коли видимого підпису немає або він стоїть окремо. */
+    ariaLabel?: string
     /** Показати числове значення праворуч від підпису. */
     showValue?: boolean
     /**
@@ -20,7 +22,7 @@ const props = withDefaults(
      */
     tone?: 'accent' | 'success' | 'warning' | 'danger'
   }>(),
-  { modelValue: null, max: 100, size: 'sm', label: undefined, showValue: false, tone: 'accent' },
+  { modelValue: null, max: 100, size: 'sm', label: undefined, ariaLabel: undefined, showValue: false, tone: 'accent' },
 )
 
 /*
@@ -48,21 +50,26 @@ const normalizedValue = computed(() => {
   return Math.min(Math.max(props.modelValue, 0), normalizedMax.value)
 })
 
+// 100% — лише коли справді все: 1999 із 2000 округлювалося до «100%», і
+// людина йшла від завантаження, яке ще триває.
 const percent = computed(() => {
   if (normalizedValue.value == null) return null
-  return Math.round((normalizedValue.value / normalizedMax.value) * 100)
+  const share = (normalizedValue.value / normalizedMax.value) * 100
+  return share >= 100 ? 100 : Math.min(99, Math.round(share))
 })
 </script>
 
 <template>
   <div>
     <div v-if="label || showValue" class="mb-1 flex items-center justify-between gap-2 text-xs text-muted">
-      <span v-if="label">{{ label }}</span>
+      <!-- wrap-anywhere: назва файлу без пробілів інакше виштовхувала
+           відсоток за край картки. -->
+      <span v-if="label" class="wrap-anywhere">{{ label }}</span>
       <span v-if="showValue && percent != null" class="tabular-nums">{{ percent }}%</span>
     </div>
     <div
       role="progressbar"
-      :aria-label="label ?? undefined"
+      :aria-label="ariaLabel ?? label"
       :aria-valuemin="0"
       :aria-valuemax="normalizedMax"
       :aria-valuenow="normalizedValue ?? undefined"

@@ -22,6 +22,9 @@ order: 28
 ::component-preview{name="tooltip-basic" stage="min-h-24"}
 ::
 
+Без тексту й без слота `content` підказка не з'являється, тож для умовного
+пояснення (`:content="reason"`) окремий `disabled` не потрібен.
+
 ## API
 
 ::component-api

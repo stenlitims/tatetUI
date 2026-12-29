@@ -8,10 +8,12 @@
  * ніхто не скористається.
  *
  * `d` — шлях; `fill` означає, що фігура заливна, інакше малюється обведенням.
+ * `bar` — під фігурою є смужка поточного кольору, як у текстових процесорах.
  */
 export interface IconDef {
   d: string
   fill?: boolean
+  bar?: boolean
 }
 
 const ICONS = {
@@ -35,11 +37,10 @@ const ICONS = {
   alignRight: { d: 'M4 6h16M10 12h10M7 18h13' },
   alignJustify: { d: 'M4 6h16M4 12h16M4 18h16' },
 
-  textColor: { d: 'M5 20h14M8 16l4-10 4 10M9.5 13h5' },
-  highlight: { d: 'M4 20h16M6 16l8-8 4 4-8 8zM12 6l3-3 4 4-3 3' },
+  textColor: { d: 'M7 15l5-12 5 12M8.8 11h6.4', bar: true },
+  highlight: { d: 'M9 14l-2.5 2H4l3-4.5M9 14l9-9-3.5-3L7 11.5M9 14l-2-2.5', bar: true },
 
   link: { d: 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1' },
-  unlink: { d: 'M10 13a5 5 0 0 0 7 0l1-1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 5 8M4 4l16 16' },
 
   image: { d: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6' },
   table: { d: 'M3 5h18v14H3zM3 10h18M3 15h18M9 5v14M15 5v14' },
@@ -47,15 +48,11 @@ const ICONS = {
   undo: { d: 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3' },
   redo: { d: 'M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3' },
 
-  fullscreen: { d: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5' },
-  exitFullscreen: { d: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' },
-
-  editHtml: { d: 'M8 6l-6 6 6 6M16 6l6 6-6 6M13 4l-2 16' },
-  more: { d: 'M5 12h.01M12 12h.01M19 12h.01' },
+  more: { d: 'M7 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM21 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0z', fill: true },
   chevronDown: { d: 'M6 9l6 6 6-6' },
+  chevronLeft: { d: 'M15 6l-6 6 6 6' },
   check: { d: 'M20 6L9 17l-5-5' },
   close: { d: 'M18 6L6 18M6 6l12 12' },
-  trash: { d: 'M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13' },
 } as const
 
 /*

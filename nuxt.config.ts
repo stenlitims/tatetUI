@@ -1,7 +1,14 @@
 import tailwindcss from '@tailwindcss/vite'
 import { shikiRaw } from './build/vite-shiki-raw'
 import { generateRegistry } from './build/component-registry'
+import { restoreSourceTypes } from './build/component-surface'
 import { fileURLToPath } from 'node:url'
+import type { ModuleHooks } from 'nuxt-component-meta'
+
+// Модуль оголошує свої гачки сам, але його package.json веде TypeScript повз цей файл.
+declare module '@nuxt/schema' {
+  interface NuxtHooks extends ModuleHooks {}
+}
 
 const siteUrl = process.env.NUXT_PUBLIC_SITE_URL || 'https://ui.tatet.net'
 
@@ -88,28 +95,38 @@ export default defineNuxtConfig({
   },
 
   hooks: {
+    /**
+     * Типи, порядок пропсів і слоти в таблицях API — такі, як у самому файлі.
+     *
+     * Модуль переказує їх по-своєму: `'sm' | 'md'` упереміш, без `| null`, а
+     * слота зі змінною назвою (`cell-<value>`) чи його даних немає зовсім.
+     */
+    'component-meta:schema'(schema) {
+      return restoreSourceTypes(schema, fileURLToPath(new URL('.', import.meta.url)))
+    },
     // Publish sources and complete dependency bundles as static files on every build/dev start.
     async 'nitro:config'() {
       await generateRegistry({ root: fileURLToPath(new URL('.', import.meta.url)), siteUrl })
     },
     /**
-     * Демо редактора не префетчимо.
+     * Демо інших сторінок не префетчимо.
      *
      * Реєстр демо ключується глобами в useDemoRegistry, і всі його
-     * динамічні імпорти лежать у маніфесті ComponentPreview. Виміряно на
-     * зібраній сторінці Button: 63 посилання rel="prefetch" на 258 КБ —
-     * тобто КОЖНЕ демо сайту, включно з CSS скелетона там, де скелетона
-     * немає. Поки чанки по 3-7 КБ, ціна прийнятна. Чанк редактора — ~178 КБ
-     * gzip; віддавати його на сторінці «Токени» не можна навіть на
-     * idle-пріоритеті.
+     * динамічні імпорти лежать у маніфесті ComponentPreview — тобто кожна
+     * сторінка з прикладом просила наперед КОЖНЕ демо сайту разом із його
+     * кодом. Виміряно на зібраній сторінці Button: 432 посилання
+     * rel="prefetch" на 668 КБ gzip, зокрема весь редактор із TipTap (150 КБ).
      *
-     * prefetch: false знімає лише <link>. Чанк лишається окремим і
-     * вантажиться тоді, коли ComponentPreview його справді імпортує.
+     * Раніше прапорець prefetch знімали лише з демо редактора. Щойно їх стало
+     * два, спільний код виїхав в окремий чанк без «demos» у назві, і правило
+     * мовчки перестало діяти. Тому прибираємо сам перелік.
+     *
+     * Демо власної сторінки це не чіпає: його чанк приходить як modulepreload.
+     * Кількість посилань стереже `check:routes`.
      */
     'build:manifest'(manifest) {
-      for (const [key, entry] of Object.entries(manifest)) {
-        if (key.includes('demos/rich-text-editor/')) entry.prefetch = false
-      }
+      const preview = manifest['components/content/ComponentPreview.vue']
+      if (preview) preview.dynamicImports = []
     },
 
     /**

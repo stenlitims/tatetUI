@@ -59,7 +59,7 @@ const announced = computed(() => !!props.label)
     роллю скрінрідер зачитує як «статус» і нічого більше: шум без змісту.
   -->
   <span
-    class="inline-flex shrink-0 items-center gap-2 align-middle"
+    class="inline-flex items-center gap-2 align-middle"
     :class="TONES[tone]"
     :role="announced ? 'status' : undefined"
     :aria-hidden="announced ? undefined : 'true'"

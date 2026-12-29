@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiResizablePanels from '~/components/ui/UiResizablePanels.vue'
+
 /*
  * `separator-style="line"`: між панелями лише лінія 1px — так розділяють
  * список і переписку в месенджерах. Зона захоплення лишається 12px.

@@ -241,14 +241,14 @@ const splitItems = [
       aria-label="Розділи картки клієнта"
     >
       <template #panel-overview>
-        <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <div class="space-y-4">
             <UiCard>
               <template #header>
                 <h4 class="text-sm font-semibold text-ink">Реквізити</h4>
               </template>
               <UiDescriptionList :items="details" :columns="2" size="sm" />
-              <div class="mt-4 grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
+              <div class="mt-4 grid grid-cols-1 gap-4 border-t border-line pt-4 sm:grid-cols-2">
                 <div>
                   <p class="mb-1 text-sm text-muted">Відповідальний</p>
                   <UiInlineEdit v-model="manager" aria-label="Відповідальний менеджер" @save="onManagerSave" />

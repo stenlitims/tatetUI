@@ -196,7 +196,7 @@ const accordionItems = [
 
     <UiBreadcrumb :items="[{ label: 'Кераміка' }, { label: 'Вази' }, { label: 'Ваза ручної роботи' }]" aria-label="Шлях до товару" />
 
-    <div class="grid gap-8 lg:grid-cols-2">
+    <div class="grid grid-cols-1 gap-8 lg:grid-cols-2">
       <!-- Галерея -->
       <!-- Галерея липне, поки прокручується довша колонка покупки: фото
            лишається перед очима, коли людина читає опис і відгуки. -->
@@ -285,7 +285,8 @@ const accordionItems = [
         </UiFormField>
 
         <div class="flex flex-wrap items-end gap-3">
-          <UiNumberInput v-model="quantity" label="Кількість" :min="1" :max="offer.stock" class="w-36" />
+          <!-- На телефоні кількість — окремим рядком: інакше «серце» лишалося само під кнопкою. -->
+          <UiNumberInput v-model="quantity" label="Кількість" :min="1" :max="offer.stock" class="w-full sm:w-36" />
           <UiButton size="lg" class="min-w-44 flex-1 sm:flex-none" :loading="adding" @click="addToCart">
             Додати в кошик
           </UiButton>
@@ -302,7 +303,7 @@ const accordionItems = [
           </UiButton>
         </div>
 
-        <ul class="grid gap-2 text-sm text-muted sm:grid-cols-2">
+        <ul class="grid grid-cols-1 gap-2 text-sm text-muted sm:grid-cols-2">
           <li class="flex items-center gap-2">
             <svg class="h-4 w-4 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" />
@@ -345,7 +346,7 @@ const accordionItems = [
     <!-- Відгуки -->
     <section id="shop-reviews" class="scroll-mt-24 border-t border-line pt-6" aria-labelledby="shop-reviews-title">
       <h4 id="shop-reviews-title" class="text-lg font-semibold tracking-tight text-ink">Відгуки</h4>
-      <div class="mt-4 grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
+      <div class="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
         <div class="space-y-3">
           <div class="flex items-center gap-3">
             <span class="text-4xl font-semibold tabular-nums tracking-tight text-ink">4,8</span>

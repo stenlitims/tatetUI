@@ -1,75 +1,25 @@
 import { ref, shallowRef } from 'vue'
-import type MiniSearch from 'minisearch'
-import { processTerm, tokenize } from '~/utils/searchTokenizer'
-
-export interface SearchSection {
-  id: string
-  title: string
-  titles: string[]
-  level: number
-  content: string
-}
-
-export interface SearchHit {
-  route: string
-  title: string
-  breadcrumb: string
-  snippet: string
-}
+import { docsNav } from '~/config/docsNav'
+import type { DocsSearch, SearchHit, SearchSection } from '~/utils/docsSearchIndex'
 
 const isOpen = ref(false)
 const isReady = ref(false)
 const error = ref<string | null>(null)
 
-// shallowRef: індекс — великий непрозорий об'єкт, робити його глибоко
-// реактивним означало б обійти кожен вузол дерева на кожній зміні.
-const engine = shallowRef<MiniSearch<SearchSection & { _id: number }> | null>(null)
-const sections = shallowRef<SearchSection[]>([])
+const engine = shallowRef<DocsSearch | null>(null)
 
 let loading: Promise<void> | null = null
 
 async function buildIndex() {
-  const [{ default: MiniSearchCtor }, data] = await Promise.all([
-    import('minisearch'),
+  const [{ createDocsSearch }, sections] = await Promise.all([
+    import('~/utils/docsSearchIndex'),
     $fetch<SearchSection[]>('/api/search.json'),
   ])
 
-  sections.value = data
-
-  /*
-   * Маршрут лежить у полі `route`, а НЕ `id`.
-   *
-   * MiniSearch кладе ідентифікатор документа в result.id, а потім
-   * розкладає туди ж storeFields. Якщо серед них є власне поле `id`,
-   * воно перезаписує ідентифікатор — і подальший доступ за індексом
-   * ламається з «Cannot read properties of undefined». Саме на цьому
-   * перша версія й попалася.
-   */
-  const ms = new MiniSearchCtor<SearchSection & { _id: number }>({
-    idField: '_id',
-    fields: ['title', 'titlesText', 'content'],
-    storeFields: ['route', 'title', 'titles', 'content'],
-    tokenize,
-    processTerm,
-    searchOptions: {
-      prefix: true,
-      fuzzy: 0.2,
-      // Заголовок важить найбільше: коли шукають «Токени», потрібна
-      // сторінка з такою назвою, а не десять згадок слова в тексті.
-      boost: { title: 4, titlesText: 2 },
-    },
-  })
-
-  ms.addAll(
-    data.map((section, index) => ({
-      ...section,
-      _id: index,
-      route: section.id,
-      titlesText: section.titles.join(' '),
-    })) as never,
+  const aliases = Object.fromEntries(
+    docsNav.flatMap((group) => group.items.map((item) => [item.to, item.aliases])),
   )
-
-  engine.value = ms
+  engine.value = createDocsSearch(sections, aliases)
   isReady.value = true
 }
 
@@ -77,9 +27,9 @@ async function buildIndex() {
  * Пошук по документації.
  *
  * Індекс і сам MiniSearch підвантажуються ЛИШЕ при першому відкритті —
- * бібліотека і 60 КБ JSON не мають їхати на сторінку, де пошук так і не
- * відкрили. Повторні виклики чекають на ту саму обіцянку, тож паралельні
- * відкриття не тягнуть індекс двічі.
+ * бібліотека й понад 90 КБ стисненого JSON не мають їхати на сторінку, де
+ * пошук так і не відкрили. Повторні виклики чекають на ту саму обіцянку, тож
+ * паралельні відкриття не тягнуть індекс двічі.
  */
 export function useDocsSearch() {
   /*
@@ -111,20 +61,7 @@ export function useDocsSearch() {
     }
   }
 
-  function search(query: string, limit = 8): SearchHit[] {
-    const ms = engine.value
-    if (!ms || query.trim().length < 2) return []
-
-    return ms
-      .search(query)
-      .slice(0, limit)
-      .map((result) => ({
-        route: result.route as string,
-        title: result.title as string,
-        breadcrumb: (result.titles as string[]).join(' › '),
-        snippet: (result.content as string).slice(0, 120),
-      }))
-  }
+  const search = (query: string, limit?: number): SearchHit[] => engine.value?.(query, limit) ?? []
 
   async function open() {
     isOpen.value = true

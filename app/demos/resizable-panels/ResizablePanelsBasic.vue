@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiResizablePanels from '~/components/ui/UiResizablePanels.vue'
 
 /*
  * Некерований вживання: без v-model. Ширина живе всередині компонента,

@@ -103,16 +103,15 @@ const totalHeight = computed(() => props.items.length * normalizedItemHeight.val
  */
 const clientHeight = ref(600)
 
-function onScroll() {
-  const el = scrollEl.value
-  if (!el) return
-  scrollTop.value = el.scrollTop
-  clientHeight.value = el.clientHeight
-}
-
+/*
+ * Позиція читається РАЗОМ із висотою. Список, вийнятий із документа
+ * (KeepAlive) чи схований, повертається з прокруткою 0 без жодної події
+ * scroll, і вікно, пораховане зі старої позиції, показувало порожнечу.
+ */
 function measure() {
   const el = scrollEl.value
   if (!el) return
+  scrollTop.value = el.scrollTop
   clientHeight.value = el.clientHeight
 }
 
@@ -189,18 +188,19 @@ watch(
 )
 
 // Зміна набору рядків чи висоти рядка зсовує діапазон — перечитуємо
-// позицію. Якщо стара позиція скролу виходить за новий полотно (набір
-// різко скоротився), браузер сам би притиснув scrollTop при першому
-// прокручуванні — але visible рахується зі збереженого scrollTop.value ще
-// ДО того, тож список рендерив би порожнє вікно. Скидаємо на 0 одразу.
+// позицію. Якщо стара позиція скролу виходить за нове полотно (набір
+// скоротився), браузер сам притиснув би scrollTop — але visible рахується
+// зі збереженого scrollTop.value ще ДО того, тож список рендерив би порожнє
+// вікно. Притискаємо самі, і саме до краю, а не до нуля: один видалений
+// унизу рядок перекидав користувача на початок списку.
 watch([() => props.items.length, normalizedItemHeight], () => {
-  onScroll()
+  measure()
   const el = scrollEl.value
   if (!el) return
   const maxTop = Math.max(0, totalHeight.value - clientHeight.value)
   if (el.scrollTop > maxTop) {
-    el.scrollTop = 0
-    scrollTop.value = 0
+    el.scrollTop = maxTop
+    scrollTop.value = maxTop
   }
 })
 
@@ -221,7 +221,7 @@ const itemKey = (item: T, index: number) =>
     :aria-label="uiText(ariaLabel)"
     class="w-full overflow-y-auto overscroll-contain rounded-card border border-line bg-card"
     :style="{ height }"
-    @scroll.passive="onScroll"
+    @scroll.passive="measure"
   >
     <div :style="{ height: `${totalHeight}px`, position: 'relative' }">
       <div

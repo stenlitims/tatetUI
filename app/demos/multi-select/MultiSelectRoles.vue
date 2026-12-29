@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import UiChip from '~/components/ui/UiChip.vue'
 import UiMultiSelect from '~/components/ui/UiMultiSelect.vue'
 import type { MultiSelectOption } from '~/components/ui/UiMultiSelect.vue'
@@ -12,12 +13,21 @@ const options: MultiSelectOption[] = [
   { value: 'api', label: 'API-доступ' },
 ]
 
-const selected = ref<string[]>(['editor'])
+const selected = ref<string[]>(['editor', 'smm', 'billing', 'api'])
+const roles = computed(() => options.filter((option) => selected.value.includes(option.value as string)))
+
+function remove(value: MultiSelectOption['value']) {
+  selected.value = selected.value.filter((role) => role !== value)
+}
 </script>
 
 <template>
-  <div class="max-w-sm">
+  <div class="w-full max-w-sm">
     <UiMultiSelect v-model="selected" :options="options" label="Ролі користувача" />
-    <p class="mt-2 text-xs text-muted">Обрано: {{ selected.join(', ') || '—' }}</p>
+    <div v-if="roles.length" class="mt-2 flex flex-wrap gap-1.5">
+      <UiChip v-for="role in roles" :key="role.value" size="sm" removable @remove="remove(role.value)">
+        {{ role.label }}
+      </UiChip>
+    </div>
   </div>
 </template>

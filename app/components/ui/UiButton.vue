@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, shallowRef, watch, type ComponentPublicInstance } from 'vue'
 import { NuxtLink } from '#components'
 import UiLoadingDots from './UiLoadingDots.vue'
 
@@ -20,9 +20,16 @@ const props = withDefaults(
      * квадратні, для кнопок без тексту.
      */
     size?: 'sm' | 'md' | 'lg' | 'icon' | 'icon-sm'
-    /** Блокує кліки й показує індикатор, зберігаючи ширину кнопки. */
+    /**
+     * Блокує кліки й показує індикатор, зберігаючи ширину кнопки. Фокус
+     * лишається на ній: стан оголошує `aria-disabled`, а не нативний
+     * `disabled`, з яким фокус падав би на початок сторінки.
+     */
     loading?: boolean
-    /** Блокує кліки. На відміну від `loading`, не показує індикатора. */
+    /**
+     * Блокує кліки й виводить кнопку з обходу Tab. На відміну від `loading`,
+     * не показує індикатора.
+     */
     disabled?: boolean
     /**
      * Робить кнопку посиланням: корінь стає `NuxtLink` замість `button`.
@@ -99,13 +106,13 @@ defineSlots<{
  */
 const variants: Record<Variant, string> = {
   solid:
-    'bg-accent-solid text-accent-contrast hover:bg-accent-solid-hover active:bg-accent-solid-hover shadow-card',
+    'bg-accent-solid text-accent-contrast hover:bg-accent-solid-hover active:bg-accent-solid-hover shadow-solid',
   soft: 'bg-primary-50 text-accent hover:bg-primary-100 active:bg-primary-100 border border-primary-200',
   tonal: 'bg-ink/10 text-ink hover:bg-ink/15 active:bg-ink/20',
   outline: 'border border-line bg-card text-ink hover:border-line-strong hover:bg-hover active:bg-hover',
   ghost: 'text-muted hover:text-ink hover:bg-hover active:bg-hover active:text-ink',
   danger:
-    'bg-danger-solid text-danger-contrast hover:bg-danger-solid-hover active:bg-danger-solid-hover shadow-card',
+    'bg-danger-solid text-danger-contrast hover:bg-danger-solid-hover active:bg-danger-solid-hover shadow-solid',
   link: 'h-auto px-0 text-accent underline-offset-4 hover:underline active:opacity-80',
 }
 
@@ -127,8 +134,8 @@ const sizes: Record<Size, string> = {
   sm: 'h-9 px-3 text-base gap-1.5 md:h-8 md:px-2.5 md:text-xs',
   md: 'h-10 px-4 text-base gap-2 md:h-9 md:px-3.5 md:text-sm',
   lg: 'h-12 px-5 text-base gap-2 md:h-11',
-  icon: 'h-10 w-10 justify-center md:h-9 md:w-9',
-  'icon-sm': 'h-9 w-9 justify-center text-base md:h-7 md:w-7 md:text-xs',
+  icon: 'h-10 w-10 md:h-9 md:w-9',
+  'icon-sm': 'h-9 w-9 text-base md:h-7 md:w-7 md:text-xs',
 }
 
 /*
@@ -143,8 +150,8 @@ const linkSizes: Record<Size, string> = {
   sm: 'text-base gap-1.5 md:text-xs',
   md: 'text-base gap-2 md:text-sm',
   lg: 'text-base gap-2',
-  icon: 'justify-center',
-  'icon-sm': 'justify-center text-base md:text-xs',
+  icon: '',
+  'icon-sm': 'text-base md:text-xs',
 }
 
 /*
@@ -174,13 +181,18 @@ const isLink = computed(() => props.variant === 'link')
 const classes = computed(() => [
   // Перелік властивостей явний: `transition` (all) анімував би ще й width під
   // час зміни тексту, і кнопка «пливла» б. Тривалість — типова з токенів.
+  // Саме `scale`, а не `transform`: у Tailwind v4 це окрема властивість, і
+  // перехід на transform її не бачить — натискання стрибало.
   // whitespace-nowrap: висота кнопки фіксована (h-10), і підпис, що
   // переносився у вузькому ряду на телефоні, виходив за заливку другим
   // рядком («Завантажити / дані» поверх сусіднього рядка).
-  'relative inline-flex items-center whitespace-nowrap rounded-control font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] select-none',
+  // justify-center — завжди, а не лише з `block`: кнопку розтягують і класом
+  // (`flex-1`, `w-full`, `min-w-44`), і її підпис лишався притиснутим ліворуч.
+  'relative inline-flex items-center justify-center whitespace-nowrap rounded-control font-medium transition-[color,background-color,border-color,box-shadow,scale,opacity] select-none',
   // Масштаб натискання — лише в кнопок з поверхнею: у link стискати нема
-  // чого, і текст посеред абзацу «підстрибував» би.
-  isLink.value ? '' : 'active:scale-[0.98]',
+  // чого, і текст посеред абзацу «підстрибував» би. І лише в доступних:
+  // натиск, який нічого не робить, не має виглядати спрацьованим.
+  isLink.value || isDisabled.value ? '' : 'active:scale-[0.98]',
   touchTargetClass,
   // Видиме фокус-кільце. У всіх чотирьох вихідних проєктах focus:outline-none
   // стоїть майже всюди без заміни — керування з клавіатури стає сліпим.
@@ -189,7 +201,7 @@ const classes = computed(() => [
   'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset',
   variants[props.variant],
   isLink.value ? linkSizes[props.size] : sizes[props.size],
-  props.block ? 'w-full justify-center' : '',
+  props.block ? 'w-full' : '',
   isDisabled.value ? 'opacity-50 cursor-not-allowed' : '',
 ])
 
@@ -200,26 +212,56 @@ const classes = computed(() => [
  */
 const rootTag = computed(() => (props.to ? NuxtLink : 'button'))
 
-function onClick(event: MouseEvent) {
-  if (isDisabled.value) {
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    return
-  }
-  emit('click', event)
+/*
+ * `disabled` — нативний атрибут, `loading` — лише aria-disabled. Нативно
+ * вимкнена кнопка втрачає фокус: людина натиснула «Зберегти» з клавіатури, і
+ * після відповіді сервера Tab починав сторінку спочатку. Посилання атрибута
+ * `disabled` не має взагалі, тож йому aria-disabled потрібен в обох станах.
+ */
+const ariaDisabled = computed(() => isDisabled.value && (!!props.to || !props.disabled))
+
+const root = shallowRef<HTMLElement | ComponentPublicInstance | null>(null)
+
+/** Ref на NuxtLink дає інстанс, а не вузол: ні слухача, ні `focus()` в нього немає. */
+function rootElement(): HTMLElement | null {
+  return root.value && '$el' in root.value ? root.value.$el : root.value
 }
 
-const root = ref<HTMLElement | null>(null)
+/*
+ * Клік гаситься у фазі ЗАХОПЛЕННЯ. RouterLink вішає навігацію на той самий
+ * <a>, і в черзі вона стоїть раніше за наш @click: недоступне посилання
+ * спершу переходило на іншу сторінку, а вже потім «блокувалося». Тим самим
+ * шляхом не проходить і submit: Enter у полі форми — це клік по її типовій
+ * кнопці, тож форма, що вже надсилається, вдруге не піде.
+ */
+function onGuard(event: MouseEvent) {
+  if (!isDisabled.value) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}
 
-// Шаблонний ref на компонент дає інстанс, а не DOM-елемент, тож `.focus()`
-// на ньому не працює. Діалогам підтвердження треба ставити фокус на кнопку
-// програмно, тому метод експонується явно.
+/*
+ * Слухач нативний, а не `@click.capture`: перший обробник Vue, який бачить
+ * подію, ставить на ній час, і Vue минає всі, додані тієї самої мілісекунди.
+ * Сторож губив так клік по щойно змонтованій кнопці.
+ *
+ * Знімати його не треба: він живе рівно стільки, скільки вузол, — і діє, поки
+ * кнопка догасає разом із діалогом. Повторне додавання браузер ігнорує.
+ */
+function guardRoot() {
+  const element = rootElement()
+  element?.addEventListener('click', onGuard, true)
+  // Середня кнопка миші click не дає, а посилання в новій вкладці відкриває.
+  element?.addEventListener('auxclick', onGuard, true)
+}
+
+onMounted(guardRoot)
+// Нова адреса може змінити й сам вузол: button ↔ a, внутрішнє посилання ↔ зовнішнє.
+watch(() => props.to, guardRoot, { flush: 'post' })
+
 defineExpose({
   /** Ставить фокус на кнопку. Використовує ConfirmDialog. */
-  focus: () => {
-    const el = root.value as HTMLElement & { $el?: HTMLElement }
-    ;(el?.$el ?? el)?.focus?.()
-  },
+  focus: () => rootElement()?.focus(),
 })
 </script>
 
@@ -230,13 +272,13 @@ defineExpose({
     :to="to"
     :type="to ? undefined : type"
     :class="classes"
-    :disabled="to ? undefined : isDisabled"
-    :aria-disabled="to && isDisabled ? 'true' : undefined"
-    :tabindex="to && isDisabled ? -1 : undefined"
+    :disabled="to ? undefined : disabled"
+    :aria-disabled="ariaDisabled ? 'true' : undefined"
+    :tabindex="to && disabled ? -1 : undefined"
     :aria-label="label"
     :aria-busy="loading || undefined"
     :title="title"
-    @click="onClick"
+    @click="emit('click', $event)"
   >
     <!-- Індикатор позиційований абсолютно, а вміст лише гасне до opacity-0:
          так кнопка не змінює ширину посеред запиту і сусідні елементи не

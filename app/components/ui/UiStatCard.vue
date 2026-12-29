@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, uiText } from '~/composables/useUiText'
 import { computed } from 'vue'
 import { NuxtLink } from '#components'
 import UiSkeleton from '~/components/ui/UiSkeleton.vue'
@@ -12,7 +13,8 @@ const props = withDefaults(
     /**
      * Зміна відносно попереднього періоду. ЗНАК визначає стрілку, а тон —
      * `deltaGood`, і розводити їх обов'язково: для «Відмов» падіння зелене,
-     * для «Виручки» — червоне.
+     * для «Виручки» — червоне. Друкується до двох знаків після коми; зміна,
+     * що округлилась до нуля, показується як «без змін».
      */
     delta?: number | null
     /** Як друкувати `delta`: `12` → «+12 %» або «+12». */
@@ -54,13 +56,22 @@ defineSlots<{
 }>()
 
 const PADDING: Record<Size, string> = { sm: 'p-4', md: 'p-5' }
-const VALUE_SIZE: Record<Size, string> = { sm: 'text-2xl', md: 'text-3xl' }
+/*
+ * Кегль — від ширини плитки, а не екрана. У двох колонках на телефоні
+ * «₴1 284 300» було ширше за плитку й вилазило за її край: нерозривні пробіли
+ * між групами цифр перенести число не дають, а рвати його будь-де не можна:
+ * половина числа читається як інше число. Висота рядка при цьому стала, тож
+ * плитки різної ширини лишаються однаково високими.
+ */
+const VALUE_SIZE: Record<Size, string> = {
+  sm: 'text-[clamp(1.125rem,13cqi,1.5rem)] leading-8',
+  md: 'text-[clamp(1.125rem,13cqi,1.875rem)] leading-9',
+}
+// Разом із відступом — рівно рядок значення: з однаковим скелетоном щільна
+// плитка підскакувала, коли приходили дані.
+const VALUE_SKELETON: Record<Size, string> = { sm: 'h-7', md: 'h-8' }
 
 const hasDelta = computed(() => typeof props.delta === 'number' && Number.isFinite(props.delta))
-const direction = computed<'up' | 'down' | 'flat'>(() => {
-  if (!hasDelta.value || props.delta === 0) return 'flat'
-  return props.delta! > 0 ? 'up' : 'down'
-})
 
 /*
  * Тон — таблиця, а не ланцюжок if. З ланцюжком `deltaGood: 'none'` рано чи
@@ -73,30 +84,38 @@ const TONE: Record<DeltaGood, Record<'up' | 'down' | 'flat', string>> = {
   none: { up: 'bg-neutral-bg text-muted', down: 'bg-neutral-bg text-muted', flat: 'bg-neutral-bg text-muted' },
 }
 
-const deltaTone = computed(() => TONE[props.deltaGood][direction.value])
-
 /*
- * Модуль зміни — через Intl з українською локаллю, а не сирим числом JS.
+ * Модуль зміни — через Intl, а не сирим числом JS.
  * `${12.4}` давало «+12.4 %» з крапкою, а українською десятковий знак —
  * кома: «+12,4 %». Два знаки після коми — межа: 12.456 не має тягнути
  * плаваючий хвіст 12.456000000000001 з арифметики споживача.
  */
-const DELTA_FORMAT = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })
-const magnitude = computed(() => (hasDelta.value ? DELTA_FORMAT.format(Math.abs(props.delta!)) : ''))
+const deltaFormatter = computed(() => new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }))
+const magnitude = computed(() => (hasDelta.value ? deltaFormatter.value.format(Math.abs(props.delta!)) : ''))
 
+// Напрям — за надрукованим числом, а не за сирим: 0.001 з арифметики
+// споживача показувалось як зелене «+0 %» і озвучувалось «зростання на 0».
+const direction = computed<'up' | 'down' | 'flat'>(() => {
+  if (!hasDelta.value || magnitude.value === deltaFormatter.value.format(0)) return 'flat'
+  return props.delta! > 0 ? 'up' : 'down'
+})
+const deltaTone = computed(() => TONE[props.deltaGood][direction.value])
+
+const SIGN = { up: '+', down: '−', flat: '' }
 const deltaText = computed(() => {
   if (!hasDelta.value) return ''
-  const sign = props.delta! > 0 ? '+' : props.delta! < 0 ? '−' : ''
-  return props.deltaFormat === 'percent' ? `${sign}${magnitude.value} %` : `${sign}${magnitude.value}`
+  const signed = `${SIGN[direction.value]}${magnitude.value}`
+  return props.deltaFormat === 'percent' ? `${signed} %` : signed
 })
 
 // «на 1 відсоток / 2 відсотки / 5 відсотків / 12,4 відсотка»: категорії
 // множини Intl збігаються з відмінками після «на». Завжди «відсотків»
 // звучало б як «на 12,4 відсотків» — помилка, яку чує кожен носій.
-// Ті самі два знаки, що й у DELTA_FORMAT: 12.001 друкується як «12», тож і
+// Ті самі два знаки, що й у deltaFormatter: 12.001 друкується як «12», тож і
 // слово мусить узгоджуватися з «12», а не з дробом.
-const PLURAL = new Intl.PluralRules('uk-UA', { maximumFractionDigits: 2 })
-const PERCENT_WORD: Partial<Record<Intl.LDMLPluralRule, string>> = {
+const plural = computed(() => new Intl.PluralRules(uiLocale(), { maximumFractionDigits: 2 }))
+// zero і two є в арабській чи валлійській, але не в українській: туди йде other.
+const PERCENT_WORD: { other: string } & Partial<Record<Intl.LDMLPluralRule, string>> = {
   one: 'відсоток',
   few: 'відсотки',
   many: 'відсотків',
@@ -108,11 +127,12 @@ const PERCENT_WORD: Partial<Record<Intl.LDMLPluralRule, string>> = {
 // числом, що й на екрані.
 const deltaLabel = computed(() => {
   if (!hasDelta.value) return ''
-  if (direction.value === 'flat') return 'без змін'
-  const word = direction.value === 'up' ? 'зростання' : 'падіння'
-  if (props.deltaFormat !== 'percent') return `${word} на ${magnitude.value}`
-  const unit = PERCENT_WORD[PLURAL.select(Math.abs(props.delta!))] ?? 'відсотків'
-  return `${word} на ${magnitude.value} ${unit}`
+  if (direction.value === 'flat') return uiText('без змін')
+  const up = direction.value === 'up'
+  const value = magnitude.value
+  if (props.deltaFormat !== 'percent') return uiText(up ? 'зростання на {value}' : 'падіння на {value}', { value })
+  const unit = uiText(PERCENT_WORD[plural.value.select(Math.abs(props.delta!))] ?? PERCENT_WORD.other)
+  return uiText(up ? 'зростання на {value} {unit}' : 'падіння на {value} {unit}', { value, unit })
 })
 
 /**
@@ -137,19 +157,21 @@ const rootClass = computed(() => [
        скрінрідер зачитував підпис метрики без значення — ніби його немає. -->
   <component :is="rootTag" :to="to || undefined" :class="rootClass" :aria-busy="loading || undefined">
     <div class="flex items-start justify-between gap-3">
-      <p class="text-sm font-medium text-muted">{{ label }}</p>
+      <p class="text-sm font-medium wrap-anywhere text-muted">{{ label }}</p>
       <span v-if="$slots.icon" class="shrink-0 text-muted" aria-hidden="true">
         <slot name="icon" />
       </span>
     </div>
 
-    <UiSkeleton v-if="loading" class="mt-3 h-8 w-28" />
-    <p v-else class="mt-2 font-semibold tabular-nums tracking-tight text-ink" :class="VALUE_SIZE[size]">
-      <span v-if="valueLabel" class="sr-only">{{ valueLabel }}</span>
-      <span :aria-hidden="valueLabel ? 'true' : undefined">
-        <slot name="value" :value="value ?? null">{{ value ?? '—' }}</slot>
-      </span>
-    </p>
+    <UiSkeleton v-if="loading" class="mt-3 w-28" :class="VALUE_SKELETON[size]" />
+    <div v-else class="@container mt-2">
+      <p class="font-semibold tabular-nums tracking-tight text-ink" :class="VALUE_SIZE[size]">
+        <span v-if="valueLabel" class="sr-only">{{ valueLabel }}</span>
+        <span :aria-hidden="valueLabel ? 'true' : undefined">
+          <slot name="value" :value="value ?? null">{{ value ?? '—' }}</slot>
+        </span>
+      </p>
+    </div>
 
     <div v-if="$slots.trend" class="mt-3">
       <slot name="trend" />
@@ -172,7 +194,7 @@ const rootClass = computed(() => [
         <span aria-hidden="true">{{ deltaText }}</span>
         <span class="sr-only">{{ deltaLabel }}</span>
       </span>
-      <span v-if="hint" class="text-muted">{{ hint }}</span>
+      <span v-if="hint" class="wrap-anywhere text-muted">{{ hint }}</span>
       <slot name="footer" />
     </div>
   </component>

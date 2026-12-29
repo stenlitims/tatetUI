@@ -34,7 +34,9 @@ defineSlots<Record<string, never>>()
 </script>
 
 <template>
-  <span class="inline-flex items-center gap-2">
+  <!-- flex, а не inline-flex: рядковий елемент стає на базову лінію посилання,
+       і в шапці знак стояв на 3px вище за сусідів. -->
+  <span class="flex items-center gap-2">
     <svg
       :class="MARK_CLASSES[size]"
       viewBox="0 0 32 32"

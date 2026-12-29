@@ -102,8 +102,10 @@ const isSemantic = computed(() => hasLabel.value || !props.decorative)
   >
     <span class="bg-line" :class="lineClass('leading')" />
     <!-- Текст прихований від скрінрідера: ім'я роль separator бере з
-         aria-label, а не з вмісту, і без aria-hidden воно прозвучало б двічі. -->
-    <span class="shrink-0 text-xs font-medium uppercase tracking-wide text-muted" aria-hidden="true">
+         aria-label, а не з вмісту, і без aria-hidden воно прозвучало б двічі.
+         Стискається, а не виходить за край: лінії й так мають нульову
+         основу, тож короткому підпису місця вистачає завжди. -->
+    <span class="text-center text-xs font-medium uppercase tracking-wide wrap-anywhere text-muted" aria-hidden="true">
       <slot>{{ label }}</slot>
     </span>
     <span class="bg-line" :class="lineClass('trailing')" />

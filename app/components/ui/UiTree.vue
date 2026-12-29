@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUpdate, ref, watch } from 'vue'
+import { uiText } from '~/composables/useUiText'
+import { fromNestedControl } from '~/utils/tableSelection'
 
 export interface TreeNode {
   id: string
@@ -30,8 +32,10 @@ const props = withDefaults(
     expandOnClick?: boolean
     /** Клік по рядку обирає вузол. */
     selectable?: boolean
+    /** Доступна назва дерева для скрінрідера: «Сторінки сайту», «Категорії». */
+    ariaLabel?: string
   }>(),
-  { modelValue: null, expanded: () => [], expandOnClick: true, selectable: true },
+  { modelValue: null, expanded: () => [], expandOnClick: true, selectable: true, ariaLabel: 'Дерево' },
 )
 
 const emit = defineEmits<{
@@ -54,8 +58,10 @@ defineSlots<{
  */
 const expandedIds = ref<Set<string>>(new Set(props.expanded))
 
+// Копія в джерелі — щоб помітити й `expanded.push(id)`: масив той самий, а
+// вміст інший.
 watch(
-  () => props.expanded,
+  () => [...props.expanded],
   (ids) => {
     const next = new Set(ids)
     if (next.size !== expandedIds.value.size || [...next].some((id) => !expandedIds.value.has(id))) {
@@ -114,6 +120,12 @@ onBeforeUpdate(() => {
   rowEls.value = []
 })
 
+// null від розмонтованого рядка пропускаємо: масив і так очищено перед
+// рендером, а на його індексі в тому ж проході вже стоїть сусід.
+function setRowEl(index: number, el: unknown) {
+  if (el) rowEls.value[index] = el as HTMLElement
+}
+
 /** Батько кожного вузла по ВСЬОМУ дереву, а не лише по видимих рядках. */
 const parentOf = computed(() => {
   const map = new Map<string, string | null>()
@@ -156,6 +168,23 @@ watch(
   },
 )
 
+/*
+ * Сфокусований рядок зник: вузол видалили або гілку згорнули ззовні. Він
+ * іде з DOM, і фокус падав би на <body>. Схований заступає видимий предок,
+ * видаленого — рядок, що став на його місце.
+ */
+watch(flatRows, (rows, previous) => {
+  const index = rowEls.value.findIndex((el) => el?.contains(document.activeElement))
+  const gone = previous[index]?.node.id
+  if (gone === undefined || rows.some((row) => row.node.id === gone)) return
+  activeId.value = gone
+  focusRow(
+    parentOf.value.has(gone)
+      ? rows.findIndex((row) => row.node.id === tabbableId.value)
+      : Math.min(index, rows.length - 1),
+  )
+})
+
 function focusRow(index: number) {
   const row = flatRows.value[index]
   if (!row) return
@@ -164,6 +193,11 @@ function focusRow(index: number) {
 }
 
 function onRowKeydown(event: KeyboardEvent, row: FlatRow, index: number) {
+  // Клавіші з контролу у слоті `item` належать йому: у полі перейменування
+  // пробіл обирав вузол замість того, щоб надрукуватись.
+  if (event.target !== event.currentTarget) return
+  // Alt+← чи Cmd+← — це «Назад» браузера, а не батьківський вузол.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   const last = flatRows.value.length - 1
   switch (event.key) {
     case 'ArrowDown':
@@ -176,9 +210,10 @@ function onRowKeydown(event: KeyboardEvent, row: FlatRow, index: number) {
       return
     case 'ArrowRight':
       event.preventDefault()
+      // На листку → не робить нічого (APG): далі вниз веде ↓.
       if (row.hasChildren && !row.expanded) {
         toggle(row.node.id)
-      } else if (index < last) {
+      } else if (row.hasChildren && index < last) {
         focusRow(index + 1)
       }
       return
@@ -206,9 +241,9 @@ function onRowKeydown(event: KeyboardEvent, row: FlatRow, index: number) {
   }
 }
 
-function onRowClick(row: FlatRow) {
+function onRowClick(event: MouseEvent, row: FlatRow) {
   activeId.value = row.node.id
-  onRowActivate(row)
+  if (!fromNestedControl(event)) onRowActivate(row)
 }
 
 function onRowActivate(row: FlatRow) {
@@ -222,11 +257,11 @@ function onRowActivate(row: FlatRow) {
 </script>
 
 <template>
-  <div role="tree" class="rounded-card border border-line bg-card py-1">
+  <div role="tree" :aria-label="uiText(ariaLabel)" class="rounded-card border border-line bg-card py-1">
     <div
       v-for="(row, index) in flatRows"
       :key="row.node.id"
-      :ref="(el) => (rowEls[index] = el as HTMLElement)"
+      :ref="(el) => setRowEl(index, el)"
       role="treeitem"
       :tabindex="row.node.id === tabbableId ? 0 : -1"
       :aria-level="row.depth + 1"
@@ -239,7 +274,7 @@ function onRowActivate(row: FlatRow) {
         row.node.disabled ? 'pointer-events-none opacity-50' : '',
       ]"
       :style="{ paddingLeft: `${row.depth * 1.25 + 0.5}rem` }"
-      @click="onRowClick(row)"
+      @click="onRowClick($event, row)"
       @keydown="onRowKeydown($event, row, index)"
     >
       <!--
@@ -248,10 +283,14 @@ function onRowActivate(row: FlatRow) {
         19×19, а з `expandOnClick: false` він єдиний спосіб розгорнути гілку
         пальцем. Зона не виходить за висоту рядка — інакше зони сусідніх
         шевронів перекривались би, і палець розгортав би чужу гілку.
+
+        pointer-events-auto на вимкненому вузлі: недоступний вибір, а не
+        вміст. Без нього гілку відкривала лише клавіатура.
       -->
       <span
         v-if="row.hasChildren"
         class="group/toggle relative flex w-5 shrink-0 items-center justify-center self-stretch pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:left-1/2 pointer-coarse:after:w-12 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:content-['']"
+        :class="row.node.disabled ? 'pointer-events-auto' : ''"
         aria-hidden="true"
         @click.stop="toggle(row.node.id)"
       >

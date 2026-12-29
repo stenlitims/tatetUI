@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiButton from '~/components/ui/UiButton.vue'
+import UiSidebar from '~/components/ui/UiSidebar.vue'
 
 const mobileOpen = shallowRef(false)
 const collapsed = shallowRef(false)

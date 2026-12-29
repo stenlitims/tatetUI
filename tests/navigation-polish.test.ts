@@ -303,7 +303,7 @@ describe('UiCarousel — клавіатура', () => {
     expect(fromInput.defaultPrevented).toBe(false)
     expect(updates).toEqual([])
 
-    const carousel = mounted.host.querySelector<HTMLElement>('[aria-roledescription="carousel"]')!
+    const carousel = mounted.host.querySelector<HTMLElement>('[aria-roledescription="карусель"]')!
     carousel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
     expect(updates).toEqual([0])
 
@@ -608,9 +608,11 @@ describe('UiSidebar — збереження згортання', () => {
     })
     expect(values).toEqual([true])
     const aside = mounted.host.querySelector('aside')!
-    expect(aside.className).not.toContain('transition-[width,transform]')
+    // translate, а не transform: у Tailwind v4 це окрема властивість, і
+    // мобільна панель зі старим переліком стрибала замість виїхати.
+    expect(aside.className).not.toContain('transition-[width,translate,box-shadow]')
     await new Promise((resolve) => setTimeout(resolve, 80))
-    expect(aside.className).toContain('transition-[width,transform]')
+    expect(aside.className).toContain('transition-[width,translate,box-shadow]')
     mounted.unmount()
   })
 })
@@ -649,6 +651,20 @@ describe('UiResizablePanels', () => {
     expect(tokens().has('bg-subtle')).toBe(true)
     expect(tokens().has('w-px')).toBe(false)
     mounted.unmount()
+  })
+
+  it('недоступний роздільник не відповідає на наведення й не показує курсор перетягування', async () => {
+    for (const separatorStyle of ['band', 'line']) {
+      const mounted = await mountComponent(UiResizablePanels, { separatorStyle }, { start: () => 'A', end: () => 'B' })
+      const separator = mounted.host.querySelector<HTMLElement>('[role="separator"]')!
+      expect(separator.className).toContain('cursor-col-resize')
+      expect(separator.className).toContain('bg-accent-solid')
+      await mounted.update({ disabled: true })
+      expect(separator.className).not.toContain('cursor-col-resize')
+      expect(separator.className).toContain('cursor-not-allowed')
+      expect(separator.className).not.toContain('bg-accent-solid')
+      mounted.unmount()
+    }
   })
 
   it('collapsed ховає панель і роздільник, не перемонтовуючи вміст і не скидаючи розмір', async () => {

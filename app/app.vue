@@ -1,6 +1,12 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import UiConfirmDialog from '~/components/ui/UiConfirmDialog.vue'
 import UiToaster from '~/components/ui/UiToaster.vue'
+import { startThemeColor } from '~/utils/themeColor'
+
+// Рядок стану телефона — кольору сторінки, а не теми ОС: тему тут перемикають
+// і вручну. Записи з nuxt.config діють лише до цього моменту.
+onMounted(() => startThemeColor({ token: '--bg-main' }))
 </script>
 
 <template>

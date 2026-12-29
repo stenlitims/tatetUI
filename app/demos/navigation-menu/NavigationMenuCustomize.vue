@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
 import UiNavigationMenu, { type NavigationMenuItem } from '~/components/ui/UiNavigationMenu.vue'
-import UiRadioGroup from '~/components/ui/UiRadioGroup.vue'
+import UiToggleGroup from '~/components/ui/UiToggleGroup.vue'
 
 const openItem = shallowRef<string | null>(null)
-const size = shallowRef<'sm' | 'md' | 'lg'>('md')
-const variant = shallowRef<'plain' | 'underline' | 'pill'>('plain')
+type Size = 'sm' | 'md' | 'lg'
+type Variant = 'plain' | 'underline' | 'pill'
+
+const size = shallowRef<Size>('md')
+const variant = shallowRef<Variant>('plain')
 const selected = shallowRef('Огляд')
 
 const items: NavigationMenuItem[] = [
@@ -25,26 +28,26 @@ const items: NavigationMenuItem[] = [
 
 <template>
   <div class="flex flex-col items-start gap-6">
-    <div class="flex flex-wrap gap-6">
-      <UiRadioGroup
-        v-model="size"
-        name="navigation-menu-size"
-        orientation="horizontal"
+    <div class="flex flex-wrap gap-3">
+      <UiToggleGroup
+        :model-value="size"
+        aria-label="Розмір меню"
         :options="[
           { value: 'sm', label: 'sm' },
           { value: 'md', label: 'md' },
           { value: 'lg', label: 'lg' },
         ]"
+        @update:model-value="size = $event as Size"
       />
-      <UiRadioGroup
-        v-model="variant"
-        name="navigation-menu-variant"
-        orientation="horizontal"
+      <UiToggleGroup
+        :model-value="variant"
+        aria-label="Вигляд меню"
         :options="[
           { value: 'plain', label: 'plain' },
           { value: 'underline', label: 'underline' },
           { value: 'pill', label: 'pill' },
         ]"
+        @update:model-value="variant = $event as Variant"
       />
     </div>
 
@@ -58,10 +61,6 @@ const items: NavigationMenuItem[] = [
       />
     </div>
 
-    <p class="text-sm text-muted">
-      size: <span class="font-medium text-ink">{{ size }}</span> ·
-      variant: <span class="font-medium text-ink">{{ variant }}</span> ·
-      Останній вибір: {{ selected }}
-    </p>
+    <p class="text-sm text-muted">Останній вибір: {{ selected }}</p>
   </div>
 </template>

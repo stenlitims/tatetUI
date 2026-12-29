@@ -18,7 +18,12 @@
 export const GUARD_KEY = 'uiBackGuard'
 
 export interface BackGuardDeps {
-  history: { readonly state: unknown; pushState(data: unknown, unused: string): void; go(delta: number): void }
+  history: {
+    readonly state: unknown
+    pushState(data: unknown, unused: string): void
+    replaceState?(data: unknown, unused: string): void
+    go(delta: number): void
+  }
   /**
    * Підписка на popstate, що спрацьовує РАНІШЕ за роутер
    * (`utils/popstateFirst`): лише тоді stopImmediatePropagation ховає подію
@@ -50,12 +55,22 @@ function asObject(state: unknown): Record<string, unknown> {
   return state && typeof state === 'object' ? (state as Record<string, unknown>) : {}
 }
 
+/** Котрий за рахунком охоронець цей запис; 0 — справжній. */
+function guardDepth(state: unknown): number {
+  return Number(asObject(state)[GUARD_KEY]) || 0
+}
+
 export function isGuardState(state: unknown): boolean {
-  return GUARD_KEY in asObject(state)
+  return guardDepth(state) > 0
 }
 
 export function createBackGuard(d: BackGuardDeps): BackGuard {
-  let guards = 0
+  // Перезавантаження над відкритим шаром: сам шар зник, а його охоронець в
+  // історії лишився, і перше «назад» нічого не робило б. Рахуємо його своїм,
+  // і перший перерахунок його прибирає.
+  let guards = guardDepth(d.history.state)
+  /** Роутер створено над охоронцем: мітка лишилася в його пам'яті. */
+  let stale = guards > 0
   /** Наші кроки назад, чий popstate ще не прийшов. */
   let pending = 0
   let suspended = false
@@ -105,6 +120,13 @@ export function createBackGuard(d: BackGuardDeps): BackGuard {
   }
 
   function onPopState(event: Event) {
+    if (stale && !isGuardState(d.history.state)) {
+      // На переході vue-router дописує в поточний запис стан зі своєї пам'яті.
+      // Мітка охоронця потрапила б на справжній запис, і перезавантаження там
+      // відвело б зі сторінки. Явний нуль у записі сильніший за цю пам'ять.
+      stale = false
+      d.history.replaceState?.({ ...asObject(d.history.state), [GUARD_KEY]: 0 }, '')
+    }
     if (pending > 0) {
       // Наш власний крок назад: роутер про нього знати не має.
       pending -= 1
@@ -144,6 +166,7 @@ export function createBackGuard(d: BackGuardDeps): BackGuard {
   }
 
   const unlisten = d.listen(onPopState)
+  if (guards > 0) schedule()
   return {
     schedule,
     release,

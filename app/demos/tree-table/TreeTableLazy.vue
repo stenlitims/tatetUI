@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import UiTreeTable, { type TreeTableHeader } from '~/components/ui/UiTreeTable.vue'
 
-interface Folder extends Record<string, unknown> {
+interface Folder {
   id: number
   name: string
   alias: string

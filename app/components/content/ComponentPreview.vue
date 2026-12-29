@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
+import UiCopyButton from '~/components/ui/UiCopyButton.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -34,76 +35,33 @@ const Demo = computed(() => defineAsyncComponent(loader))
 const tab = ref<'preview' | 'code'>('preview')
 const raw = shallowRef('')
 const html = shallowRef('')
-const state = ref<'idle' | 'copied' | 'failed'>('idle')
+const failed = ref(false)
 
-// Виконуємо чанки ?raw і ?raw&shiki лише коли відкрито вкладку «Код».
-// Мережею вони можуть приїхати раніше — Nuxt додає на них rel="prefetch" —
-// але це idle-пріоритет, а не блокуючий modulepreload.
-watch(tab, async (value) => {
-  if (value !== 'code' || html.value) return
-  const [source, highlighted] = await Promise.all([
-    sources[props.name]!(),
-    highlights[props.name]!(),
-  ])
-  raw.value = source
-  html.value = highlighted
+// Чанки ?raw і ?raw&shiki — лише для тих, хто дивиться код. Просимо їх уже
+// від наведення чи фокуса на «Код»: до кліку вони зазвичай встигають приїхати.
+async function loadCode() {
+  if (html.value) return
+  failed.value = false
+  try {
+    const [source, highlighted] = await Promise.all([
+      sources[props.name]!(),
+      highlights[props.name]!(),
+    ])
+    raw.value = source
+    html.value = highlighted
+  } catch {
+    // Сторінку відкрили до викладки нової версії — старих чанків уже немає.
+    failed.value = true
+  }
+}
+
+watch(tab, (value) => {
+  if (value === 'code') void loadCode()
 })
-
-/**
- * Резервний шлях копіювання через прихований <textarea>.
- *
- * navigator.clipboard існує не завжди: його немає на http (не secure
- * context), і він кидає NotAllowedError, коли документ не у фокусі.
- * Без запасного варіанта кнопка в таких умовах просто мовчить, і
- * користувач не розуміє, спрацювало чи ні.
- */
-function copyLegacy(text: string): boolean {
-  const ta = document.createElement('textarea')
-  ta.value = text
-  // Поза екраном, але НЕ display:none і не visibility:hidden —
-  // прихований елемент не можна виділити, і execCommand поверне false.
-  ta.setAttribute('readonly', '')
-  ta.style.position = 'fixed'
-  ta.style.top = '0'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  let ok = false
-  try {
-    ok = document.execCommand('copy')
-  } catch {
-    ok = false
-  }
-  ta.remove()
-  return ok
-}
-
-async function copy() {
-  if (!raw.value) raw.value = await sources[props.name]!()
-
-  let ok = false
-  try {
-    await navigator.clipboard.writeText(raw.value)
-    ok = true
-  } catch {
-    ok = copyLegacy(raw.value)
-  }
-
-  state.value = ok ? 'copied' : 'failed'
-  setTimeout(() => (state.value = 'idle'), ok ? 1600 : 2600)
-}
-
-const copyLabel = computed(() =>
-  state.value === 'copied'
-    ? 'Скопійовано'
-    : state.value === 'failed'
-      ? 'Не вдалося — скопіюйте вручну'
-      : 'Копіювати',
-)
 
 function tabClass(value: 'preview' | 'code') {
   return [
-    'relative h-9 px-3 text-sm font-medium transition-colors',
+    'relative h-12 px-3 text-sm font-medium transition-colors md:h-9',
     'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
     tab.value === value
       ? 'text-ink after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:bg-accent'
@@ -113,39 +71,53 @@ function tabClass(value: 'preview' | 'code') {
 </script>
 
 <template>
-  <div class="my-6 overflow-hidden rounded-card border border-line bg-card">
-    <div class="flex items-center gap-1 border-b border-line px-2">
-      <button type="button" :class="tabClass('preview')" @click="tab = 'preview'">Приклад</button>
-      <button type="button" :class="tabClass('code')" @click="tab = 'code'">Код</button>
+  <!-- overflow-clip, а не hidden: у демо є липкі шапки й панелі, і з hidden
+       вони липли б до цієї рамки, а не до екрана. -->
+  <div class="my-6 overflow-clip rounded-card border border-line bg-card">
+    <div class="flex items-center border-b border-line px-2">
+      <div role="group" aria-label="Приклад або його код" class="flex items-center gap-1">
+        <button type="button" :aria-pressed="tab === 'preview'" :class="tabClass('preview')" @click="tab = 'preview'">
+          Приклад
+        </button>
+        <button
+          type="button"
+          :aria-pressed="tab === 'code'"
+          :class="tabClass('code')"
+          @pointerenter="loadCode"
+          @focus="loadCode"
+          @click="tab = 'code'"
+        >
+          Код
+        </button>
+      </div>
 
-      <button
-        v-if="tab === 'code'"
-        type="button"
-        class="ml-auto h-7 rounded-control border px-2.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        :class="
-          state === 'failed'
-            ? 'border-danger-line bg-danger-bg text-danger'
-            : 'border-line text-muted hover:bg-hover hover:text-ink'
-        "
-        @click="copy"
-      >
-        {{ copyLabel }}
-      </button>
+      <UiCopyButton v-if="tab === 'code' && raw" class="ml-auto" :text="raw" label="Копіювати" />
     </div>
 
+    <!-- data-demo виключає сцену з правил docs-prose, а leading-normal
+         скидає її успадкований міжрядковий інтервал 1.7: компонент має
+         виглядати тут так само, як у проєкті, куди його скопіюють. -->
     <div
       v-show="tab === 'preview'"
-      class="flex flex-wrap items-center justify-center gap-4 px-4 py-8 sm:p-8"
+      data-demo
+      class="flex flex-wrap items-center justify-center gap-4 px-4 py-8 leading-normal sm:p-8"
       :class="[stage, bare ? '' : 'preview-stage bg-main']"
     >
       <component :is="Demo" />
     </div>
 
-    <div v-show="tab === 'code'" class="preview-code max-h-[28rem] overflow-auto scrollbar-thin">
+    <div
+      v-show="tab === 'code'"
+      role="region"
+      aria-label="Код прикладу"
+      tabindex="0"
+      class="preview-code max-h-[28rem] overflow-auto scrollbar-thin focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
       <!-- HTML згенеровано Shiki в Node на етапі збірки; джерело — той самий
            .vue-файл, який рендериться у вкладці «Приклад». -->
       <div v-if="html" v-html="html" />
-      <div v-else class="p-4 text-sm text-muted">Завантаження…</div>
+      <p v-else-if="failed" class="p-4 text-sm text-danger">Не вдалося завантажити код. Оновіть сторінку.</p>
+      <p v-else class="p-4 text-sm text-muted">Завантаження…</p>
     </div>
   </div>
 </template>

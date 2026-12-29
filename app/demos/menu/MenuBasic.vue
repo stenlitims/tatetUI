@@ -18,7 +18,18 @@ const items = [
     <UiMenu width="12rem" placement="bottom-end">
       <template #trigger="{ toggle, isOpen, triggerAttrs }">
         <UiButton v-bind="triggerAttrs" variant="outline" @click="toggle">
-          Дії {{ isOpen ? '▴' : '▾' }}
+          Дії
+          <template #trailing>
+            <svg
+              class="h-4 w-4 transition-transform"
+              :class="isOpen ? 'rotate-180' : ''"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </template>
         </UiButton>
       </template>
 

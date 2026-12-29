@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import UiButton from '~/components/ui/UiButton.vue'
 import UiTreeTable, { type TreeTableHeader } from '~/components/ui/UiTreeTable.vue'
 
-interface Category extends Record<string, unknown> {
+interface Category {
   id: number
   name: string
   alias: string
@@ -44,7 +44,7 @@ function stamp(seed: number): string {
 
 let nextId = 1
 
-function makeNode(name: string, depth: number, children?: Category[]): Category {
+function makeNode(name: string, children?: Category[]): Category {
   const id = nextId++
   return {
     id,
@@ -60,17 +60,11 @@ function makeNode(name: string, depth: number, children?: Category[]): Category 
 const catalog: Category[] = GROUPS.map((group) =>
   makeNode(
     group,
-    0,
     KINDS.map((kind) =>
       makeNode(
-        `${kind}`,
-        1,
+        kind,
         FACETS.map((facet) =>
-          makeNode(
-            `${kind}, ${facet}`,
-            2,
-            [makeNode(`${facet} — вітрина`, 3), makeNode(`${facet} — склад`, 3)],
-          ),
+          makeNode(`${kind}, ${facet}`, [makeNode(`${facet} — вітрина`), makeNode(`${facet} — склад`)]),
         ),
       ),
     ),
@@ -132,7 +126,7 @@ const tree = ref<{
       selectable
       sticky-tree-column
       mobile-cards
-      :card-height="150"
+      :card-height="124"
       max-height="24rem"
       aria-label="Каталог категорій"
     >

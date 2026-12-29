@@ -42,7 +42,8 @@ describe('базові DOM та ARIA контракти', () => {
     const current = mounted.host.querySelector('[aria-current="page"]')
     expect(current?.textContent?.trim()).toBe('5')
     expect(current?.className).toContain('sm:flex')
-    expect(mounted.host.querySelector<HTMLButtonElement>('[aria-label="Наступна сторінка"]')?.disabled).toBe(true)
+    // aria-disabled, а не disabled: вимкнена кнопка не має віддавати фокус <body>.
+    expect(mounted.host.querySelector('[aria-label="Наступна сторінка"]')?.getAttribute('aria-disabled')).toBe('true')
     mounted.unmount()
   })
 

@@ -18,8 +18,9 @@ function onRemove(file: File) {
 </script>
 
 <template>
-  <div class="max-w-md">
+  <div class="w-full max-w-md">
     <UiFileUpload
+      label="Скан договору"
       accept="image/*,.pdf"
       hint="Зображення або PDF, до 10 МБ. Завантаження на сервер — на боці споживача."
       @select="onSelect"

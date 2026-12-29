@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '~/composables/useUiText'
 import { computed, ref, watch } from 'vue'
 
 export interface StepItem {
@@ -20,7 +21,11 @@ const props = withDefaults(
   defineProps<{
     /** Кроки майстра. */
     steps: StepItem[]
-    /** Поточний крок (0-based). Використовуйте через `v-model`. */
+    /**
+     * Поточний крок (0-based). Використовуйте через `v-model`. Значення
+     * `steps.length` — майстер завершено: усі кроки з галочками, поточного
+     * немає.
+     */
     modelValue?: number
     /**
      * Режим кліків. `any` — клік по будь-якому кроку; `visited` — лише по
@@ -62,11 +67,10 @@ defineSlots<{
   label?: (props: { step: StepItem; state: 'done' | 'active' | 'upcoming'; error: boolean }) => unknown
 }>()
 
+// Межа — steps.length, а не останній крок: інакше завершити майстер було
+// нічим, і останній крок назавжди лишався «поточним» без галочки.
 const currentIndex = computed(() =>
-  Math.min(
-    Math.max(0, Number.isFinite(props.modelValue) ? Math.floor(props.modelValue) : 0),
-    Math.max(0, props.steps.length - 1),
-  ),
+  Math.min(Math.max(0, Number.isFinite(props.modelValue) ? Math.floor(props.modelValue) : 0), props.steps.length),
 )
 
 const vertical = computed(() => props.orientation === 'vertical')
@@ -85,7 +89,7 @@ const reached = ref(currentIndex.value)
 watch(currentIndex, (value) => {
   if (value > reached.value) reached.value = value
 })
-const furthest = computed(() => Math.min(reached.value, Math.max(0, props.steps.length - 1)))
+const furthest = computed(() => Math.min(reached.value, props.steps.length))
 
 const hasError = (index: number) => props.steps[index]?.status === 'error'
 
@@ -123,8 +127,8 @@ function onStepClick(index: number) {
  * заміщує, тож пройдений крок звучав рівно як майбутній.
  */
 function statusText(index: number) {
-  if (hasError(index)) return 'помилка'
-  return stateOf(index) === 'done' ? 'завершено' : ''
+  if (hasError(index)) return uiText('помилка')
+  return stateOf(index) === 'done' ? uiText('завершено') : ''
 }
 
 /*
@@ -146,22 +150,40 @@ const touchZone =
   "pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[''] pointer-coarse:after:h-12 pointer-coarse:after:w-[max(100%,3rem)]"
 
 /*
- * Горизонтальний ряд на телефоні.
+ * Горизонтальний ряд у вузькому місці.
  *
  * Пункти з лінією — flex-1 з нульовою основою, тож перенестися на новий
  * рядок вони не можуть ніколи: три кроки з підписами на 375px просто
- * виїжджали за край («Публікац…»). Нижче sm підписи лишаються лише в
+ * виїжджали за край («Публікац…»). Вужче за 36rem підписи лишаються лише в
  * АКТИВНОГО кроку, решта — тільки для скрінрідера (номер і стан кружечка
  * видно й так). Активний підпис обрізається трикрапкою, а не розпирає ряд.
+ *
+ * Міряється контейнер, а не екран: майстер здебільшого живе в модалці чи
+ * дравері, і там чотири кроки налазили один на одного на будь-якому моніторі.
  */
-function isCollapsedOnMobile(index: number) {
+function isCollapsedWhenNarrow(index: number) {
   return !vertical.value && stateOf(index) !== 'active'
 }
 
+/*
+ * Довгий підпис. У стовпчику є куди рости вниз — переноситься весь. У ряду
+ * переноситься по словах, а слово, довше за місце до сусіднього кроку,
+ * кінчається трикрапкою, а не лягає на його кружечок.
+ */
+const textClass = computed(() =>
+  vertical.value ? 'wrap-anywhere' : 'overflow-hidden text-ellipsis @max-xl:whitespace-nowrap',
+)
+// Без описів підпис стає проти центру кружечка й лінії. Щойно опис має хоч один
+// крок — усі підписи вгорі: інакше сусідні стояли б на різній висоті. У згорнутому
+// ряду сусідів не видно, тож там єдиний підпис — по центру завжди.
+const labelAlign = computed(() => {
+  if (!props.steps.some((step) => step.description)) return 'self-center'
+  return vertical.value ? '' : '@max-xl:self-center'
+})
+
 function stepClass(step: StepItem, index: number) {
   return [
-    'group relative flex items-start gap-2.5 text-left',
-    vertical.value ? '' : 'min-w-0',
+    'group relative flex min-w-0 items-start gap-2.5 text-left',
     interactive.value
       ? [
           'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset',
@@ -209,7 +231,9 @@ function itemClass(index: number) {
 </script>
 
 <template>
-  <nav :aria-label="ariaLabel">
+  <!-- w-full — бо контейнер запитів ширини з вмісту не бере: у ряду батька
+       степпер схлопнувся б у нуль. -->
+  <nav :aria-label="uiText(ariaLabel)" :class="vertical || compact ? '' : '@container w-full'">
     <!-- Список, а не ряд кнопок: скрінрідер повідомляє «список, 4 пункти» і
          позицію кроку в ньому. -->
     <ol :class="vertical ? 'flex flex-col' : 'flex flex-wrap items-start gap-y-3'">
@@ -217,7 +241,7 @@ function itemClass(index: number) {
         <div
           v-if="!vertical && index > 0"
           class="flex h-8 items-center"
-          :class="compact ? 'px-1' : 'min-w-3 flex-1 px-1 sm:min-w-6 sm:px-1.5'"
+          :class="compact ? 'px-1' : 'min-w-3 flex-1 px-1 @xl:min-w-6 @xl:px-1.5'"
           aria-hidden="true"
         >
           <!-- У compact лінія має власну ширину: у контейнері без ширини
@@ -254,13 +278,14 @@ function itemClass(index: number) {
 
           <!-- Compact ховає підпис візуально, але не для скрінрідера: інакше
                крок звучав би лише як «1». -->
-          <span v-if="!compact" class="min-w-0" :class="isCollapsedOnMobile(index) ? 'max-sm:sr-only' : ''">
-            <span class="block text-sm font-medium leading-tight max-sm:truncate" :class="labelClass(index)">
+          <span v-if="!compact" class="min-w-0" :class="[labelAlign, isCollapsedWhenNarrow(index) ? '@max-xl:sr-only' : '']">
+            <span class="block text-sm font-medium leading-tight" :class="[labelClass(index), textClass]">
               <slot name="label" :step="step" :state="stateOf(index)" :error="hasError(index)">{{ step.label }}</slot>
             </span>
             <span
               v-if="step.description && stateOf(index) !== 'upcoming'"
-              class="mt-0.5 block text-xs text-muted max-sm:truncate"
+              class="mt-0.5 block text-xs text-muted"
+              :class="textClass"
             >
               {{ step.description }}
             </span>

@@ -124,7 +124,7 @@ const docsRoute = (name: string) =>
           {{ item.label }}
         </template>
 
-        <div class="mt-2 grid gap-x-10 gap-y-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div class="mt-2 grid grid-cols-1 gap-x-10 gap-y-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div>
             <h3 class="text-lg font-semibold text-ink">{{ scenario.title }}</h3>
             <p class="mt-1 text-sm leading-relaxed text-muted">{{ scenario.text }}</p>
@@ -158,7 +158,7 @@ const docsRoute = (name: string) =>
               <div class="h-[40rem] space-y-4 p-6" aria-busy="true" aria-label="Екран завантажується">
                 <UiSkeleton class="h-7 w-64" />
                 <UiSkeleton class="h-4 w-96 max-w-full" />
-                <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <UiSkeleton v-for="n in 4" :key="n" class="h-28 w-full" rounded="card" />
                 </div>
                 <UiSkeleton class="h-64 w-full" rounded="card" />
@@ -173,7 +173,7 @@ const docsRoute = (name: string) =>
             v-for="name in scenario.components"
             :key="name"
             :to="docsRoute(name)"
-            class="rounded-full border border-line bg-card px-2.5 py-1 font-mono text-xs text-ink transition-colors hover:border-accent-solid hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="inline-flex items-center rounded-full border border-line bg-card px-2.5 py-1 font-mono text-xs pointer-coarse:min-h-12 pointer-coarse:px-4 text-ink transition-colors hover:border-accent-solid hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {{ name }}
           </NuxtLink>

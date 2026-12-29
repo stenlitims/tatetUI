@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, useId } from 'vue'
+import { uiLocale, uiText } from '~/composables/useUiText'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId } from 'vue'
 import { isFileAccepted } from '~/utils/fileUpload'
 import { errorTextClass, helperTextClass, labelClass, touchTargetClass } from '~/utils/uiFieldStyles'
 
@@ -17,12 +18,17 @@ const props = withDefaults(
     multiple?: boolean
     /** Ліміт розміру файлу в МБ. */
     maxSizeMb?: number
-    /** Заголовок зони. */
+    /** Назва поля над зоною: «Договір», «Фото товару». */
     label?: string
+    /**
+     * Заклик усередині зони. Типово — «Перетягніть файли сюди», а без
+     * `multiple` — «Перетягніть файл сюди».
+     */
+    dropText?: string
     /** Підказка під зоною. */
     hint?: string
     disabled?: boolean
-    /** Стан завантаження споживача: зона показує спінер. */
+    /** Стан завантаження споживача: зона показує спінер і нових файлів не бере. */
     loading?: boolean
     /** Прогрес споживача 0–100 — показує смугу. */
     progress?: number | null
@@ -33,7 +39,8 @@ const props = withDefaults(
     accept: undefined,
     multiple: false,
     maxSizeMb: 10,
-    label: 'Перетягніть файли сюди',
+    label: undefined,
+    dropText: undefined,
     hint: undefined,
     disabled: false,
     loading: false,
@@ -64,16 +71,25 @@ defineSlots<{
 }>()
 
 const inputId = `${useId()}-file`
+const labelId = `${inputId}-label`
+const dropTextId = `${inputId}-drop-text`
 const errorId = `${inputId}-error`
 const hintId = `${inputId}-hint`
+const rootEl = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLInputElement | null>(null)
 const dragActive = ref(false)
 const objectUrl = shallowRef<string | null>(null)
 const selectedFile = shallowRef<File | null>(null)
 const localError = ref<string | null>(null)
 
+const locked = computed(() => props.disabled || props.loading)
+const instruction = computed(() =>
+  uiText(props.dropText || (props.multiple ? 'Перетягніть файли сюди' : 'Перетягніть файл сюди')),
+)
+
 const hasError = computed(() => !!props.error || !!localError.value)
-const errorText = computed(() => props.error ?? localError.value)
+// ||, а не ??: `error=""` — це «помилки немає», і власна має бути видна.
+const errorText = computed(() => props.error || localError.value)
 const describedBy = computed(() => {
   if (hasError.value) return errorId
   if (props.hint) return hintId
@@ -101,10 +117,14 @@ function clearPreview() {
   selectedFile.value = null
 }
 
+const sizeFormat = computed(
+  () => new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+)
+
 function formatFileSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} Б`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`
-  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
+  if (bytes < 1024) return uiText('{size} Б', { size: bytes })
+  if (bytes < 1024 * 1024) return uiText('{size} КБ', { size: Math.round(bytes / 1024) })
+  return uiText('{size} МБ', { size: sizeFormat.value.format(bytes / (1024 * 1024)) })
 }
 
 onBeforeUnmount(clearPreview)
@@ -117,13 +137,13 @@ function onFiles(fileList: FileList | null) {
 
   for (const file of files) {
     if (!isFileAccepted(file, props.accept)) {
-      const message = `«${file.name}» — недопустимий тип файлу`
+      const message = uiText('«{name}» — недопустимий тип файлу', { name: file.name })
       localError.value ??= message
       emit('error', message)
       continue
     }
     if (file.size > props.maxSizeMb * 1024 * 1024) {
-      const message = `«${file.name}» більший за ${props.maxSizeMb} МБ`
+      const message = uiText('«{name}» більший за {size} МБ', { name: file.name, size: props.maxSizeMb })
       localError.value ??= message
       emit('error', message)
       continue
@@ -148,7 +168,7 @@ function onFiles(fileList: FileList | null) {
 let dragDepth = 0
 
 function onDragEnter() {
-  if (props.disabled) return
+  if (locked.value) return
   dragDepth += 1
   dragActive.value = true
 }
@@ -161,7 +181,7 @@ function onDragLeave() {
 function onDrop(event: DragEvent) {
   dragDepth = 0
   dragActive.value = false
-  if (props.disabled) return
+  if (locked.value) return
   onFiles(event.dataTransfer?.files ?? null)
 }
 
@@ -179,7 +199,7 @@ function onInputChange(event: Event) {
 }
 
 function openDialog() {
-  if (props.disabled) return
+  if (locked.value) return
   inputEl.value?.click()
 }
 
@@ -190,22 +210,45 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+function clear() {
+  clearPreview()
+  localError.value = null
+  if (inputEl.value) inputEl.value.value = ''
+}
+
 function removeFile() {
   const file = selectedFile.value
-  clearPreview()
-  inputEl.value && (inputEl.value.value = '')
+  clear()
   if (file) emit('remove', file)
+  // Кнопка зникає разом із прев'ю — без цього фокус падав на <body>.
+  void nextTick(focusZone)
+}
+
+function focusZone() {
+  rootEl.value?.querySelector<HTMLElement>('[role="button"], button')?.focus()
 }
 
 defineExpose({
   /** Відкрити системний вибір файлу. */
   open: openDialog,
+  /** Ставить фокус на зону. */
+  focus: focusZone,
+  /** Прибрати прев'ю й власну помилку — наприклад, після вдалого upload. Подію `remove` не шле. */
+  clear,
 })
 </script>
 
 <template>
-  <div>
-    <label v-if="label && !$slots.default" :for="inputId" :class="labelClass">
+  <!-- Перетягування слухає корінь, а не типова зона. Інакше файл, кинутий на
+       власну зону зі слота чи на вимкнену, браузер відкривав замість сторінки. -->
+  <div
+    ref="rootEl"
+    @dragenter.prevent="onDragEnter"
+    @dragover.prevent
+    @dragleave="onDragLeave"
+    @drop.prevent="onDrop"
+  >
+    <label v-if="label" :id="labelId" :for="inputId" :class="labelClass">
       {{ label }}
     </label>
 
@@ -233,9 +276,10 @@ defineExpose({
       </div>
       <button
         type="button"
-        :aria-label="`Видалити файл ${selectedFile.name}`"
+        :disabled="disabled"
+        :aria-label="uiText('Видалити файл {name}', { name: selectedFile.name })"
         :class="[
-          'relative flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-muted transition-colors hover:bg-hover hover:text-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'relative flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-muted transition-colors not-disabled:hover:bg-hover not-disabled:hover:text-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40',
           touchTargetClass,
         ]"
         @click="removeFile"
@@ -256,22 +300,18 @@ defineExpose({
         role="button"
         :tabindex="disabled ? -1 : 0"
         :aria-busy="loading || undefined"
-        :aria-disabled="disabled || undefined"
+        :aria-disabled="locked || undefined"
         :aria-describedby="describedBy"
-        :aria-label="typeof label === 'string' ? label : 'Завантажити файл'"
-        class="flex min-h-24 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-card border-2 border-dashed p-6 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        :aria-labelledby="label ? `${labelId} ${dropTextId}` : dropTextId"
+        class="flex min-h-24 flex-col items-center justify-center gap-1.5 rounded-card border-2 border-dashed p-6 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         :class="[
           dragActive
             ? 'border-accent-solid bg-primary-50 ring-[3px] ring-ring/20'
-            : 'border-line bg-subtle hover:border-line-strong hover:bg-hover',
-          disabled ? 'pointer-events-none opacity-50' : '',
+            : ['border-line bg-subtle', locked ? '' : 'hover:border-line-strong hover:bg-hover'],
+          disabled ? 'cursor-not-allowed opacity-50' : loading ? 'cursor-progress' : 'cursor-pointer',
         ]"
         @click="openDialog"
         @keydown="onKeydown"
-        @dragenter.prevent="onDragEnter"
-        @dragover.prevent
-        @dragleave="onDragLeave"
-        @drop.prevent="onDrop"
       >
         <svg v-if="loading" class="h-6 w-6 animate-spin text-accent" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-6.2-10.3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
@@ -285,22 +325,24 @@ defineExpose({
             stroke-linejoin="round"
           />
         </svg>
-        <p class="text-sm font-medium text-ink">{{ loading ? 'Завантаження…' : label }}</p>
+        <p :id="dropTextId" class="text-sm font-medium text-ink">
+          {{ loading ? uiText('Завантаження…') : instruction }}
+        </p>
         <p v-if="!loading" class="text-xs text-muted">
-          або {{ multiple ? 'перетягніть кілька файлів' : 'натисніть, щоб обрати' }}
+          {{ uiText(multiple ? 'або натисніть, щоб обрати кілька файлів' : 'або натисніть, щоб обрати') }}
         </p>
 
         <!-- Прогрес upload споживача -->
         <div
           v-if="progress != null"
           role="progressbar"
-          aria-label="Прогрес завантаження"
+          :aria-label="uiText('Прогрес завантаження')"
           aria-valuemin="0"
           aria-valuemax="100"
           :aria-valuenow="Math.min(100, Math.max(0, progress))"
           class="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-line"
         >
-          <div class="h-full rounded-full bg-accent-solid transition-[width] duration-300" :style="{ width: `${Math.min(100, Math.max(0, progress))}%` }" />
+          <div class="h-full rounded-full bg-accent-solid transition-[width] duration-(--duration-slow)" :style="{ width: `${Math.min(100, Math.max(0, progress))}%` }" />
         </div>
       </div>
     </slot>
@@ -312,7 +354,8 @@ defineExpose({
       class="hidden"
       :accept="accept"
       :multiple="multiple"
-      :disabled="disabled"
+      :disabled="locked"
+      :aria-label="label ? undefined : instruction"
       @change="onInputChange"
     />
 

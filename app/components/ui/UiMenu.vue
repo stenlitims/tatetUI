@@ -3,7 +3,6 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
-  onMounted,
   ref,
   shallowRef,
   useId,
@@ -11,11 +10,12 @@ import {
 } from 'vue'
 import { useLazyTeleport } from '~/composables/useLazyTeleport'
 import { focusNextAfter, getTabbable } from '~/composables/useFocusTrap'
-import { useFloatingLayer } from '~/composables/useOverlayStack'
+import { swallowClicks, useFloatingLayer } from '~/composables/useOverlayStack'
 import {
   getOverlayChildZIndex,
   getVisibleViewport,
   listenViewportChanges,
+  observePanelSize,
   placeAnchoredPanel,
   viewportMaxWidth,
   type AnchoredPlacement,
@@ -60,7 +60,7 @@ defineSlots<{
       'aria-disabled': 'true' | undefined
     }
   }) => unknown
-  /** Вміст панелі. `toggle` дає змогу закрити меню з пункту. */
+  /** Вміст панелі. `toggle` закриває меню з пункту. */
   content: (props: { toggle: () => void; isOpen: boolean }) => unknown
 }>()
 
@@ -69,16 +69,16 @@ const containerEl = ref<HTMLElement | null>(null)
 const triggerEl = ref<HTMLElement | null>(null)
 const menuEl = ref<HTMLElement | null>(null)
 // Teleport — з першим відкриттям, без повторного рендеру після монтування.
-const teleportReady = useLazyTeleport(() => isOpen.value)
+const teleportReady = useLazyTeleport(() => isOpen.value, () => close(false))
 
 const panelId = `${useId()}-menu`
 const position = ref<Record<string, string>>({ top: '0px', left: '0px' })
 const resolvedPlacement = shallowRef<AnchoredPlacement>('bottom-end')
 
 const panelStyle = computed(() => {
-  const style = { ...position.value }
-  if (props.width?.trim()) style.width = props.width
-  return style
+  // Не auto: така ширина залежить від лівого краю, і меню біля правого краю
+  // вікна, вміст якого доріс, повзло б убік кадр за кадром.
+  return { ...position.value, width: props.width?.trim() ? props.width : 'max-content' }
 })
 
 /*
@@ -176,7 +176,7 @@ function menuItems() {
   if (!menuEl.value) return []
   return Array.from(
     menuEl.value.querySelectorAll<HTMLElement>(
-      '[role^="menuitem"]:not([aria-disabled="true"]), button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      '[role^="menuitem"]:not([aria-disabled="true"]):not([disabled]), button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
   )
 }
@@ -187,18 +187,52 @@ function focusPanelItem(fromEnd = false) {
   item?.focus()
 }
 
+/*
+ * Кнопок у тригері може бути дві (UiSplitButton), і фокус повертається на ту,
+ * з якої меню відкрили: на першій, «Зберегти», Enter після Escape запускав
+ * головну дію. Якщо відкрили програмно — на ту, що отримала `triggerAttrs`.
+ */
+const TRIGGER_CONTROL = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+let opener: Element | null = null
+
+function rememberOpener(event?: Event) {
+  const from = event?.target ?? document.activeElement
+  opener = from instanceof Element ? from.closest(TRIGGER_CONTROL) : null
+}
+
 function focusableTrigger() {
-  return triggerEl.value?.querySelector<HTMLElement>(
-    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-  ) ?? triggerEl.value
+  const controls = Array.from(triggerEl.value?.querySelectorAll<HTMLElement>(TRIGGER_CONTROL) ?? [])
+    .filter((control) => !control.matches(':disabled'))
+  return controls.find((control) => control === opener)
+    ?? controls.find((control) => control.hasAttribute('aria-expanded'))
+    ?? controls[0]
+    ?? triggerEl.value
+}
+
+/*
+ * Назва панелі без `ariaLabel` — від тригера: `role="menu"` без назви
+ * скрінрідер оголошує просто як «меню». Id беремо фактичний, з DOM:
+ * споживач міг дати кнопці власний, і наш посилався б у нікуди.
+ */
+const triggerNameId = ref<string>()
+function syncTriggerName() {
+  const trigger = focusableTrigger()
+  if (!trigger || props.ariaLabel || props.panelRole === 'none') {
+    triggerNameId.value = undefined
+    return
+  }
+  trigger.id ||= `${panelId}-trigger`
+  triggerNameId.value = trigger.id
 }
 
 /**
  * Відкрити меню. `focus` — на який пункт перенести фокус після рендеру;
  * без нього фокус лишається на тригері.
  */
-async function open(focus: 'first' | 'last' | false = false) {
+async function open(focus: 'first' | 'last' | false = false, event?: Event) {
   if (props.disabled || isOpen.value) return
+  rememberOpener(event)
+  syncTriggerName()
   isOpen.value = true
   layer.activate()
   emit('update:open', true)
@@ -229,16 +263,18 @@ function close(restoreFocus = true) {
  */
 function toggle(event?: Event) {
   if (isOpen.value) close()
-  else void open(event instanceof MouseEvent && event.detail === 0 ? 'first' : false)
+  else void open(event instanceof MouseEvent && event.detail === 0 ? 'first' : false, event)
 }
 
 async function onTriggerKeydown(event: KeyboardEvent) {
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  if (props.disabled || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+  // Cmd+↓ гортає сторінку. Alt+↓ лишається: у Windows так відкривають списки.
+  if (event.ctrlKey || event.metaKey) return
   event.preventDefault()
   const fromEnd = event.key === 'ArrowUp'
-  if (!isOpen.value) return open(fromEnd ? 'last' : 'first')
-  // Уже відкрите (напр. головною кнопкою UiSplitButton тим самим натиском):
-  // панель іще не відрендерилась — чекаємо рендер, тоді фокус.
+  if (!isOpen.value) return open(fromEnd ? 'last' : 'first', event)
+  // Уже відкрите (споживач міг зробити це тим самим натиском): панель іще не
+  // відрендерилась — чекаємо рендер, тоді фокус.
   await nextTick()
   focusPanelItem(fromEnd)
 }
@@ -340,9 +376,19 @@ function onScrollOrResize() {
   if (isOpen.value) updatePosition()
 }
 
-// Перерахунок, коли панель нарешті отримала реальні габарити.
+// Перерахунок, коли панель нарешті отримала реальні габарити — і коли вміст
+// доріс уже відкритим: підвантажені пункти йшли за нижній край вікна.
+let stopPanelSize: (() => void) | null = null
 watch(menuEl, (el) => {
+  stopPanelSize?.()
+  stopPanelSize = el ? observePanelSize(el, updatePosition) : null
   if (el) void nextTick(updatePosition)
+})
+
+// Форму заблокували на час збереження — меню над вимкненою кнопкою далі
+// приймало б вибір.
+watch(() => props.disabled, (disabled) => {
+  if (disabled) close(!!menuEl.value?.contains(document.activeElement))
 })
 
 // Прокрутка контейнерів, resize і visualViewport (клавіатура, pinch-zoom):
@@ -358,6 +404,7 @@ watch(isOpen, (open) => {
 onBeforeUnmount(() => {
   resetTypeahead()
   stopViewport?.()
+  stopPanelSize?.()
 })
 
 defineExpose({
@@ -387,6 +434,7 @@ defineExpose({
         leave-active-class="transition duration-(--duration-fast) ease-in"
         leave-from-class="opacity-100 scale-100"
         leave-to-class="opacity-0 scale-95"
+        @before-leave="swallowClicks"
       >
         <!--
           Базовий z-index — 1100, як у dropdownPanelClass з uiFieldStyles.
@@ -398,12 +446,13 @@ defineExpose({
           ref="menuEl"
           :role="panelRole === 'none' ? undefined : panelRole"
           :aria-label="ariaLabel"
-          class="scrollbar-thin fixed overscroll-contain rounded-control border border-line bg-dropdown py-1 text-ink shadow-overlay"
+          :aria-labelledby="triggerNameId"
+          class="scrollbar-thin fixed overscroll-contain rounded-card border border-line bg-dropdown p-1 text-ink shadow-overlay"
           :class="ORIGIN[resolvedPlacement]"
           :style="panelStyle"
           @keydown="onPanelKeydown"
         >
-          <slot name="content" :toggle="toggle" :is-open="isOpen" />
+          <slot name="content" :toggle="() => close()" :is-open="isOpen" />
         </div>
       </Transition>
     </Teleport>

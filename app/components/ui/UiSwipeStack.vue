@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, toRef } from 'vue'
+import { nextTick, ref, toRef, watch } from 'vue'
 import { useSwipeStack } from '~/composables/useSwipeStack'
 
 const props = withDefaults(
@@ -36,6 +36,7 @@ defineSlots<{
   page?: () => unknown
 }>()
 
+const baseEl = ref<HTMLElement | null>(null)
 const pageEl = ref<HTMLElement | null>(null)
 const stack = useSwipeStack({
   open: toRef(props, 'open'),
@@ -44,6 +45,42 @@ const stack = useSwipeStack({
   back: () => emit('back'),
   parallax: props.parallax,
 })
+
+/** tabindex — лише на час фокуса: інакше клік по тексту забирав би фокус в області прокрутки. */
+function focusScreen(el: HTMLElement | null) {
+  if (!el) return
+  el.tabIndex = -1
+  el.addEventListener('blur', () => el.removeAttribute('tabindex'), { once: true })
+  el.focus({ preventScroll: true })
+}
+
+/*
+ * Нижній екран під верхнім — inert, а верхній після закриття зникає: обидва
+ * рази фокус падав у <body>, і клавіатура зі скрінрідером починали сторінку
+ * спочатку. Переносимо лише втрачений фокус: поле, яке верхній екран
+ * сфокусував сам, лишається. На поле пошуку не повертаємося — на телефоні
+ * разом із ним вискочила б клавіатура.
+ */
+let opener: Element | null = null
+watch(
+  () => props.open,
+  async (open) => {
+    const leaving = open ? baseEl.value : pageEl.value
+    const active = document.activeElement
+    if (!leaving?.contains(active)) {
+      if (open) opener = null
+      return
+    }
+    if (open) opener = active
+    await nextTick()
+    const now = document.activeElement
+    if (now && now !== document.body && !leaving.contains(now)) return
+    if (open) return focusScreen(pageEl.value)
+    if (opener instanceof HTMLElement && opener.isConnected && !opener.matches('input, textarea, [contenteditable="true"]')) {
+      opener.focus({ preventScroll: true })
+    } else focusScreen(baseEl.value)
+  },
+)
 
 defineExpose({
   /** Скинути стан жесту — наприклад, коли батько закрив екран сам. */
@@ -55,7 +92,8 @@ defineExpose({
   <div class="relative overflow-clip">
     <!-- inert: поки зверху інший екран, до нижнього не дістають ні Tab, ні скрінрідер. -->
     <div
-      class="absolute inset-0 flex flex-col"
+      ref="baseEl"
+      class="absolute inset-0 flex flex-col outline-none"
       :class="[baseClass, stack.underHidden.value ? 'invisible' : '']"
       :style="stack.underStyle.value"
       :inert="open"
@@ -69,7 +107,7 @@ defineExpose({
         v-if="open"
         ref="pageEl"
         data-swipe-stack-page
-        class="absolute inset-0 flex flex-col"
+        class="absolute inset-0 flex flex-col outline-none"
         :class="pageClass"
         :style="stack.pageStyle.value"
       >

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, shallowRef } from 'vue'
 
 const props = withDefaults(
   defineProps<{
     /**
      * Клавіша або послідовність: 'K' або ['Ctrl', 'K']. Модифікатори
-     * розпізнаються за назвою: meta/cmd/command → ⌘, alt/option → ⌥,
-     * shift → ⇧, enter → ↵, escape → Esc, стрілки → ↑↓←→.
+     * розпізнаються за назвою: meta/cmd/command → ⌘, option → ⌥, shift → ⇧,
+     * enter → ↵, escape → Esc, стрілки → ↑↓←→. Два залежать від платформи:
+     * `mod` — ⌘ на macOS та iOS, Ctrl деінде; `alt` — ⌥ там само, Alt деінде.
      */
     combo?: string | string[]
     /** Піднімати регістр звичайних клавіш: `k` → `K`. */
@@ -20,13 +21,22 @@ defineSlots<{
   default?: () => unknown
 }>()
 
+/*
+ * Платформа відома лише в браузері, тож сервер і перший кадр малюють Ctrl та
+ * Alt, а ⌘ і ⌥ з'являються після монтування: інакше гідрація бачила б різний
+ * текст.
+ */
+const isApple = shallowRef(false)
+onMounted(() => {
+  isApple.value = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
+})
+
 const SYMBOLS: Record<string, string> = {
   meta: '⌘',
   cmd: '⌘',
   command: '⌘',
   ctrl: 'Ctrl',
   control: 'Ctrl',
-  alt: 'Alt',
   option: '⌥',
   shift: '⇧',
   enter: '↵',
@@ -46,6 +56,8 @@ const keys = computed(() => {
   const list = props.combo == null ? [] : Array.isArray(props.combo) ? props.combo : [props.combo]
   return list.map((key) => {
     const lower = key.toLowerCase().trim()
+    if (lower === 'mod') return isApple.value ? '⌘' : 'Ctrl'
+    if (lower === 'alt') return isApple.value ? '⌥' : 'Alt'
     return SYMBOLS[lower] ?? (props.uppercase ? key.toUpperCase() : key)
   })
 })

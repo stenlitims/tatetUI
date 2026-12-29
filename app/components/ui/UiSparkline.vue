@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale } from '~/composables/useUiText'
 import { computed, useId } from 'vue'
 import {
   SPARK_WIDTH,
@@ -80,8 +81,8 @@ const TONES: Record<Tone, string> = {
  */
 const gradientId = `spark-${useId().replace(/[^\w-]/g, '')}`
 
-const numberFormat = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })
-const format = (value: number) => (props.formatValue ? props.formatValue(value) : numberFormat.format(value))
+const numberFormat = computed(() => new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }))
+const format = (value: number) => (props.formatValue ? props.formatValue(value) : numberFormat.value.format(value))
 
 const isBar = computed(() => props.variant === 'bar')
 
@@ -188,7 +189,7 @@ const accessibleName = computed(() => props.label ?? sparkSummary(props.data, fo
 
     <span
       v-if="lastPoint"
-      class="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-current ring-2 ring-card"
+      class="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-current ring-2 ring-card forced-colors:bg-[CanvasText]"
       :style="lastPoint"
       aria-hidden="true"
     />

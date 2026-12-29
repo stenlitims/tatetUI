@@ -2,8 +2,8 @@
 /*  Реєстрація токенів у Tailwind v4                                    */
 /*                                                                      */
 /*  ЄДИНИЙ файл, специфічний для v4. У проєкті на v3 його замінює       */
-/*  public/port/tailwind.v3.config.cjs — а tokens.css лишається тим     */
-/*  самим.                                                              */
+/*  конфіг зі сторінки /docs/foundations/tokens — а tokens.css лишається */
+/*  тим самим.                                                          */
 /*                                                                      */
 /*  `inline` — критично. Без нього утиліта копіює ЗНАЧЕННЯ var() у      */
 /*  момент генерації, і перевизначення в .dark перестає діяти: bg-card  */
@@ -28,18 +28,20 @@
   --color-ink: var(--ink);
   --color-muted: var(--ink-muted);
 
-  /* Поверхні: bg-main / bg-card / bg-input / bg-dropdown / bg-hover / bg-subtle */
+  /* Поверхні: bg-main / bg-card / bg-input / bg-dropdown / bg-hover / bg-subtle / bg-thumb */
   --color-main: var(--bg-main);
   --color-card: var(--bg-card);
   --color-input: var(--bg-input);
   --color-dropdown: var(--bg-dropdown);
   --color-hover: var(--bg-hover);
   --color-subtle: var(--bg-subtle);
+  --color-thumb: var(--bg-thumb);
   --color-backdrop: var(--backdrop);
 
-  /* Межі: border-line / divide-line / border-line-strong */
+  /* Межі: border-line / divide-line / border-line-strong / border-line-control */
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
+  --color-line-control: var(--line-control);
 
   /* Брендова шкала: bg-primary-600, text-primary-400, bg-primary-900/30 … */
   --color-primary-50: var(--brand-50);
@@ -91,10 +93,11 @@
   --radius-card: var(--radius-card);
   --radius-overlay: var(--radius-overlay);
 
-  /* Тіні: shadow-card / shadow-raised / shadow-overlay */
+  /* Тіні: shadow-card / shadow-raised / shadow-overlay / shadow-solid */
   --shadow-card: var(--shadow-card);
   --shadow-raised: var(--shadow-raised);
   --shadow-overlay: var(--shadow-overlay);
+  --shadow-solid: var(--shadow-solid);
 
   /* Рух: duration-fast / duration-base / duration-slow,
      ease-out / ease-in / ease-in-out / ease-emphasized.

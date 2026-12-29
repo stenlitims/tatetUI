@@ -46,7 +46,7 @@ describe('tableSelection', () => {
 /*  Поведінка UiTable з selectable                                    */
 /* ------------------------------------------------------------------ */
 
-import { afterEach, vi } from 'vitest'
+import { afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import UiTable from '~/components/ui/UiTable.vue'
 import { mountComponent } from './helpers/mountComponent'

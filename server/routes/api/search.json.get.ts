@@ -1,5 +1,8 @@
 import { queryCollectionSearchSections } from '@nuxt/content/server'
 
+type MetaKind = 'props' | 'events' | 'slots' | 'exposed'
+type ComponentsMeta = Record<string, { meta: Record<MetaKind, Array<{ name: string }>> } | undefined>
+
 /**
  * Пошуковий індекс, зібраний на етапі прередеру.
  *
@@ -14,9 +17,27 @@ import { queryCollectionSearchSections } from '@nuxt/content/server'
  */
 export default defineEventHandler(async (event) => {
   const sections = await queryCollectionSearchSections(event, 'docs', {
-    // Код у сніпетах індексувати марно: пошук за «const» знайшов би все.
-    ignoredTags: ['code', 'pre'],
+    // Блоки коду індексувати марно: пошук за «const» знайшов би все. А код
+    // У РЯДКУ лишається: це назви компонентів і пропсів, без них уривки
+    // ставали дірявими, а запит `closeOnBackdrop` не знаходив нічого.
+    ignoredTags: ['pre'],
+    // Ім'я компонента — окремим полем: воно важить більше за згадку в тексті.
+    extraFields: ['component'],
   })
+
+  /*
+   * Таблицю API малює компонент, тож у markdown розділ «API» порожній: за
+   * назвою пропса (`persistent`, `mobileSheet`) пошук не вів нікуди. Сюди йдуть
+   * лише назви: описи подвоїли б індекс, який їде в браузер цілком.
+   */
+  const components = await event.$fetch<ComponentsMeta>('/api/component-meta')
+  const componentOf = new Map(sections.map((section) => [section.id, section.component as string | undefined]))
+  const apiNames = (pageId: string) => {
+    const meta = components[componentOf.get(pageId) ?? '']?.meta
+    if (!meta) return ''
+    const rows = [...meta.props, ...meta.events, ...meta.slots, ...meta.exposed]
+    return [...new Set(rows.map((row) => row.name))].join(', ')
+  }
 
   return sections.map((section) => ({
     id: section.id,
@@ -25,6 +46,8 @@ export default defineEventHandler(async (event) => {
     level: section.level,
     // Обрізаємо: індекс їде в браузер цілком, а для ранжування вистачає
     // перших абзаців розділу.
-    content: section.content.slice(0, 400),
+    content: section.id.endsWith('#api') ? apiNames(section.id.replace('#api', '')) : section.content.slice(0, 400),
+    // Лише в самої сторінки: повторювати ім'я в кожному розділі — зайві кілобайти.
+    component: section.level === 1 ? section.component : undefined,
   }))
 })

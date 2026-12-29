@@ -360,8 +360,8 @@ describe('roadmap layout controls', () => {
     }, { slide: ({ item }: any) => h('p', item) })
     await nextTick()
     expect(values).toContain(2)
-    const carousel = mounted.host.querySelector<HTMLElement>('[aria-roledescription="carousel"]')!
-    expect(mounted.host.querySelector<HTMLElement>('[aria-roledescription="slide"]:not([aria-hidden])')?.getAttribute('aria-label')).toBe('3 з 3')
+    const carousel = mounted.host.querySelector<HTMLElement>('[aria-roledescription="карусель"]')!
+    expect(mounted.host.querySelector<HTMLElement>('[aria-roledescription="слайд"]:not([aria-hidden])')?.getAttribute('aria-label')).toBe('3 з 3')
     carousel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
     expect(values.at(-1)).toBe(0)
     mounted.unmount()

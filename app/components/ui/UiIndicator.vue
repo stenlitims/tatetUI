@@ -131,7 +131,9 @@ const badgeClass = computed(() => [
 </script>
 
 <template>
-  <span class="relative inline-flex shrink-0 align-middle">
+  <!-- isolate: z-10 значка діє лише всередині обгортки. Без нього значок
+       лягав поверх липкої шапки з тим самим z-10, під яку заїжджав рядок. -->
+  <span class="relative isolate inline-flex shrink-0 align-middle">
     <slot />
 
     <Transition

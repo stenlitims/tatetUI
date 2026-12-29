@@ -38,8 +38,8 @@ const year = new Date().getFullYear()
 
 <template>
   <footer class="mt-20 border-t border-line bg-subtle">
-    <div class="mx-auto grid max-w-[90rem] gap-10 px-4 py-12 sm:grid-cols-2 lg:grid-cols-4 lg:px-6">
-      <div>
+    <div class="mx-auto grid max-w-[90rem] grid-cols-2 gap-x-6 gap-y-10 px-4 py-12 sm:grid-cols-3 lg:grid-cols-4 lg:px-6">
+      <div class="col-span-full lg:col-span-1">
         <DocsLogo />
         <p class="mt-3 max-w-xs text-sm leading-relaxed text-muted">
           Бібліотека UI-компонентів для Vue 3 і Nuxt. Компоненти копіюються
@@ -49,11 +49,11 @@ const year = new Date().getFullYear()
 
       <nav v-for="group in groups" :key="group.title" :aria-label="group.title">
         <h2 class="text-xs font-semibold uppercase tracking-wide text-muted">{{ group.title }}</h2>
-        <ul class="mt-3 space-y-2">
+        <ul class="mt-1 md:mt-3 md:space-y-1">
           <li v-for="link in group.links" :key="link.to">
             <NuxtLink
               :to="link.to"
-              class="rounded-control text-sm text-ink transition-colors hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              class="block rounded-control py-3 text-base text-ink transition-colors hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-block md:py-0.5 md:text-sm"
             >
               {{ link.title }}
             </NuxtLink>

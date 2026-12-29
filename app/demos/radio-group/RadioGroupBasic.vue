@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiRadioGroup from '~/components/ui/UiRadioGroup.vue'
 
 const plan = shallowRef('team')
 const options = [

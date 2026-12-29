@@ -28,13 +28,12 @@ const props = withDefaults(
     size?: 'sm' | 'md'
     /** Що друкувати замість порожнього значення. */
     emptyText?: string
-    /** Лінія-роздільник між рядками. */
+    /** Лінія-роздільник між рядами пар. Під останнім рядом її немає. */
     divided?: boolean
   }>(),
   { layout: 'stacked', columns: 2, size: 'md', emptyText: '—', divided: false },
 )
 
-type Layout = NonNullable<typeof props.layout>
 type Size = NonNullable<typeof props.size>
 
 defineSlots<{
@@ -63,7 +62,35 @@ const VALUE: Record<Size, string> = { sm: 'text-sm', md: 'text-sm' }
 const isEmpty = computed(() => props.items.length === 0)
 
 /*
- * `min-w-0` на парі й на значенні, `break-words` на значенні — не
+ * Перша пара останнього ряду. `last:border-0` знімав лінію лише з останньої
+ * пари, і під її сусідкою ліворуч лишалась обірвана лінія на пів картки. Сам
+ * CSS ряду не знає: широка пара займає його цілком і зсуває решту.
+ */
+const lastRowStart = computed(() => {
+  if (props.columns === 1) return props.items.length - 1
+  let start = 0
+  let filled = 0
+  props.items.forEach((item, index) => {
+    const span = item.wide ? 2 : 1
+    if (filled + span > 2) {
+      start = index
+      filled = 0
+    }
+    filled += span
+  })
+  return start
+})
+
+function dividerClass(index: number) {
+  if (!props.divided || index === props.items.length - 1) return ''
+  // Нижче md колонка одна, і ця пара ще не остання: там лінія потрібна.
+  return index >= lastRowStart.value
+    ? 'border-b border-line pb-3 md:border-b-0 md:pb-0'
+    : 'border-b border-line pb-3'
+}
+
+/*
+ * `min-w-0` на парі й на значенні, `break-words` на обох половинах — не
  * косметика. URL, IBAN, email чи ідентифікатор — одне неподільне слово:
  * у inline-розкладці воно виштовхувало `<dd>` за межу картки, а у двох
  * колонках налазило на сусідню пару (виміряно в Chromium). Той самий
@@ -72,9 +99,14 @@ const isEmpty = computed(() => props.items.length === 0)
 const itemClass = (item: DescriptionItem) => [
   'min-w-0',
   props.layout === 'inline' ? 'flex items-baseline justify-between gap-4' : '',
-  props.divided ? 'border-b border-line pb-3 last:border-0 last:pb-0' : '',
   item.wide && props.columns === 2 ? 'md:col-span-2' : '',
 ]
+/*
+ * Назві — не більше двох третин ряду: власне поле з назвою-ідентифікатором
+ * інакше виштовхує значення за картку. Саме межа, а не `min-w-0`: з ним довге
+ * значення стискало б і звичайну назву, і «Адреса» рвалася б посеред слова.
+ */
+const termClass = computed(() => [TERM[props.size], props.layout === 'inline' ? 'max-w-2/3' : ''])
 </script>
 
 <template>
@@ -85,8 +117,8 @@ const itemClass = (item: DescriptionItem) => [
   </div>
 
   <dl v-else class="grid" :class="[COLUMNS[columns], GAP[size]]">
-    <div v-for="item in items" :key="item.key" :class="itemClass(item)">
-      <dt class="font-medium text-muted" :class="TERM[size]">{{ item.term }}</dt>
+    <div v-for="(item, index) in items" :key="item.key" :class="[itemClass(item), dividerClass(index)]">
+      <dt class="font-medium break-words text-muted" :class="termClass">{{ item.term }}</dt>
       <dd
         class="min-w-0 break-words text-ink"
         :class="[VALUE[size], layout === 'inline' ? 'text-right' : 'mt-1']"

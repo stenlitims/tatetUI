@@ -144,14 +144,14 @@ describe('UiNumberInput', () => {
     expect(seen.at(-1)).toBeNull()
   })
 
-  it('групує тисячі поза фокусом і показує сире число у фокусі', async () => {
+  it('групує тисячі поза фокусом, а у фокусі лишає десяткову кому', async () => {
     mounted = await mountComponent(UiNumberInput, { modelValue: 14762.5, precision: 2 })
     const input = field()
     // Поза фокусом — згруповане.
     expect(input.value).toMatch(/14\s?762,50/)
     input.dispatchEvent(new FocusEvent('focus'))
     await nextTick()
-    expect(input.value).toBe('14762.5')
+    expect(input.value).toBe('14762,5')
   })
 
   it('aria-valuetext несе одиницю', async () => {

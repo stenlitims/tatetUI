@@ -10,7 +10,7 @@ const theme = ref<Theme>('light')
 const preference = ref<ThemePreference>('system')
 
 const SYSTEM_QUERY = '(prefers-color-scheme: dark)'
-let systemListenerAttached = false
+let listenersAttached = false
 
 function systemTheme(): Theme {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'light'
@@ -49,14 +49,24 @@ export function useTheme() {
     theme.value = document.documentElement.classList.contains('dark') ? 'dark' : 'light'
     preference.value = readStoredPreference()
 
+    // Слухачі — по одному на застосунок, скільки б компонентів не читало тему.
+    if (listenersAttached) return
+    listenersAttached = true
     // Поки обрано «як у системі», тема слідує за ОС наживо — без
-    // перезавантаження. Слухач один на застосунок.
-    if (!systemListenerAttached && typeof window.matchMedia === 'function') {
-      systemListenerAttached = true
+    // перезавантаження.
+    if (typeof window.matchMedia === 'function') {
       window.matchMedia(SYSTEM_QUERY).addEventListener('change', (event) => {
         if (preference.value === 'system') applyTheme(event.matches ? 'dark' : 'light')
       })
     }
+    // Вибір в іншій вкладці. Без цього дві вкладки одного застосунку
+    // світили різними темами до перезавантаження. key === null — сховище
+    // очищено повністю.
+    window.addEventListener('storage', (event) => {
+      if (event.key !== THEME_STORAGE_KEY && event.key !== null) return
+      preference.value = readStoredPreference()
+      applyTheme(preference.value === 'system' ? systemTheme() : preference.value)
+    })
   })
 
   /**

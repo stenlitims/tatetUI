@@ -40,6 +40,53 @@
     outline-offset: 2px;
   }
 
+  /*
+   * Режим примусових кольорів (Windows High Contrast). Система викидає
+   * box-shadow, а фокус-кільце всієї бібліотеки — саме ring-*, тобто
+   * box-shadow, разом із focus:outline-none. Фокус там зникав повністю.
+   * !important — бо утиліта focus:outline-none стоїть у пізнішому шарі.
+   */
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline: 2px solid Highlight !important;
+      outline-offset: 2px;
+    }
+
+    /*
+     * Заливки повертає блок forced-colors у tokens.css. Тут — дві речі,
+     * яких токеном не передати.
+     *
+     * Перша: під кожен текст браузер підкладає плашку кольору тла. Напис
+     * HighlightText на ній зникав — кнопка ставала порожнім прямокутником.
+     */
+    .bg-accent-solid,
+    .bg-danger-solid {
+      forced-color-adjust: none;
+    }
+
+    /*
+     * Друга: вибір, показаний тінню або м'яким тлом (сегмент UiToggleGroup,
+     * вкладка, поточний розділ меню). Його вже повідомляє ARIA, тож правило
+     * читає стан звідти й не потребує жодного класу в компонентах.
+     */
+    :is(
+      [role='tab'][aria-selected='true'],
+      [role='radio'][aria-checked='true'],
+      [role='treeitem'][aria-selected='true'],
+      [aria-pressed='true'],
+      nav :is(a, button):is([aria-current='page'], [aria-current='true'])
+    ) {
+      forced-color-adjust: none;
+      background-color: Highlight !important;
+      color: HighlightText !important;
+
+      & * {
+        background-color: transparent !important;
+        color: inherit !important;
+      }
+    }
+  }
+
   /* Табличні цифри: інакше колонки чисел «стрибають» при оновленні. */
   th,
   td {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '~/composables/useUiText'
 /*
  * Панель налаштувань колонок — СПІЛЬНА для UiTable і UiTreeTable.
  *
@@ -13,7 +14,7 @@
  * ні в хук prerender:routes — обидва нерекурсивні. Тож власної сторінки
  * цей файл не потребує, як і RteToolbar.
  */
-import { computed } from 'vue'
+import { computed, nextTick } from 'vue'
 import UiMenu from '../UiMenu.vue'
 import { clampWidth } from '~/utils/tableColumns'
 
@@ -138,8 +139,8 @@ const CORNER_ICON = { sm: 'h-3.5 w-3.5', md: 'h-4 w-4' } as const
 
 const triggerLabel = computed(() =>
   props.hiddenCount > 0
-    ? `Налаштування колонок (приховано: ${props.hiddenCount})`
-    : 'Налаштування колонок',
+    ? uiText('Налаштування колонок (приховано: {count})', { count: props.hiddenCount })
+    : uiText('Налаштування колонок'),
 )
 
 /** Перший індекс, який взагалі можна рухати. Закріплена колонка — нульовий. */
@@ -175,7 +176,7 @@ function toggleVisibility(header: SettingsColumn) {
   )
 }
 
-function move(index: number, delta: number) {
+function move(index: number, delta: number, event: MouseEvent) {
   const min = firstMovable()
   const target = index + delta
   if (index < min || target < min || target >= props.headers.length) return
@@ -183,6 +184,18 @@ function move(index: number, delta: number) {
   const [column] = next.splice(index, 1)
   next.splice(target, 0, column!)
   emit('update:headers', next)
+
+  /*
+   * Рядок переїжджає в DOM, і браузер знімає фокус із натиснутої кнопки:
+   * другий Enter поспіль ішов у <body>. На краю списку вона вже вимкнена —
+   * фокус бере сусідня.
+   */
+  const button = event.currentTarget as HTMLButtonElement
+  if (document.activeElement !== button) return
+  void nextTick(() => {
+    const target = button.disabled ? (button.nextElementSibling ?? button.previousElementSibling) : button
+    ;(target as HTMLElement | null)?.focus()
+  })
 }
 
 /*
@@ -215,11 +228,17 @@ function onDrop(index: number) {
   emit('update:headers', next)
 }
 
-function setWidth(header: SettingsColumn, raw: string) {
-  const parsed = Number(raw)
-  // Порожнє поле дає NaN — лишаємо ширину як є, а не скидаємо в мінімум.
-  if (!Number.isFinite(parsed)) return
-  const width = clampWidth(parsed)
+function setWidth(header: SettingsColumn, input: HTMLInputElement) {
+  // Порожнє поле — це «передумав», а не нуль: Number('') дає 0, і колонка
+  // стискалася до мінімуму. Повертаємо в поле діючу ширину.
+  if (!input.value || !Number.isFinite(Number(input.value))) {
+    input.value = String(header.width ?? '')
+    return
+  }
+  const width = clampWidth(Number(input.value))
+  // Вписуємо самі: 5 після стискання до 40 лишалося б у полі, якщо ширина
+  // вже була 40 — для Vue нічого не змінилося.
+  input.value = String(width)
   emit(
     'update:headers',
     props.headers.map((item) => (item.value === header.value ? { ...item, width } : item)),
@@ -269,7 +288,7 @@ function showAll() {
       <span class="flex-1 bg-subtle" />
     </span>
 
-    <UiMenu width="20rem" placement="bottom-end" panel-role="dialog" aria-label="Налаштування колонок">
+    <UiMenu width="20rem" placement="bottom-end" panel-role="dialog" :aria-label="uiText('Налаштування колонок')">
       <template #trigger="{ toggle, triggerAttrs }">
         <button
           v-bind="triggerAttrs"
@@ -315,12 +334,13 @@ function showAll() {
 
       <template #content>
         <div v-if="densityToggle" class="border-b border-line px-3 py-2">
-          <p class="mb-1.5 text-xs font-medium text-muted">Щільність</p>
+          <p class="mb-1.5 text-xs font-medium text-muted">{{ uiText('Щільність') }}</p>
           <div class="flex gap-1">
             <button
               v-for="option in (['sm', 'md'] as const)"
               :key="option"
               type="button"
+              :aria-pressed="density === option"
               class="h-12 flex-1 rounded-control border px-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-auto md:py-1.5 md:text-xs"
               :class="
                 density === option
@@ -329,7 +349,7 @@ function showAll() {
               "
               @click="emit('update:density', option)"
             >
-              {{ option === 'sm' ? 'Щільно' : 'Звичайно' }}
+              {{ uiText(option === 'sm' ? 'Щільно' : 'Звичайно') }}
             </button>
           </div>
           <!--
@@ -381,8 +401,8 @@ function showAll() {
                 type="button"
                 :class="[iconButtonClass, touchTargetClass]"
                 :disabled="index <= (pinned ? 1 : 0)"
-                :aria-label="`Перемістити «${label(header)}» вище`"
-                @click="move(index, -1)"
+                :aria-label="uiText('Перемістити «{name}» вище', { name: label(header) })"
+                @click="move(index, -1, $event)"
               >
                 <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M12 19V5m0 0-6 6m6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -392,8 +412,8 @@ function showAll() {
                 type="button"
                 :class="[iconButtonClass, touchTargetClass]"
                 :disabled="index < (pinned ? 1 : 0) || index === headers.length - 1"
-                :aria-label="`Перемістити «${label(header)}» нижче`"
-                @click="move(index, 1)"
+                :aria-label="uiText('Перемістити «{name}» нижче', { name: label(header) })"
+                @click="move(index, 1, $event)"
               >
                 <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M12 5v14m0 0 6-6m-6 6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -408,8 +428,8 @@ function showAll() {
               :value="header.width"
               :min="40"
               :max="800"
-              aria-label="Ширина колонки, px"
-              @change="setWidth(header, ($event.target as HTMLInputElement).value)"
+              :aria-label="uiText('Ширина колонки, px')"
+              @change="setWidth(header, $event.target as HTMLInputElement)"
             />
           </div>
         </div>
@@ -422,14 +442,14 @@ function showAll() {
             class="h-12 flex-1 rounded-control px-2 text-sm text-muted transition-colors hover:bg-hover hover:text-ink active:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-auto md:py-1.5 md:text-xs"
             @click="showAll"
           >
-            Показати всі
+            {{ uiText('Показати всі') }}
           </button>
           <button
             type="button"
             class="h-12 flex-1 rounded-control px-2 text-sm text-muted transition-colors hover:bg-hover hover:text-ink active:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-auto md:py-1.5 md:text-xs"
             @click="emit('reset')"
           >
-            Скинути
+            {{ uiText('Скинути') }}
           </button>
         </div>
       </template>

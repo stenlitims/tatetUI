@@ -13,7 +13,7 @@ import { labelClass } from '~/utils/uiFieldStyles'
 import { filterTree } from '~/utils/treeTable'
 
 /** Формат вивантаження дерева категорій: вузол + плоский `data`. */
-interface ShopNode extends Record<string, unknown> {
+interface ShopNode {
   id: number
   parent: number
   name: string
@@ -260,16 +260,21 @@ function onSelect(files: File[]) {
   <div class="w-full min-w-0 space-y-3">
     <UiFileUpload
       accept=".json,application/json"
-      label="Перетягніть JSON сюди"
+      drop-text="Перетягніть JSON сюди"
       hint="Масив вузлів: id, parent, name, children[], data{}. Файл нікуди не надсилається — читається у браузері."
       @select="onSelect"
       @error="error = $event"
     />
 
-    <details class="rounded-card border border-line bg-card px-3 py-2">
-      <summary class="cursor-pointer text-sm text-muted">Або вставити JSON текстом</summary>
+    <details class="group rounded-card border border-line bg-card px-3 py-2">
+      <summary class="flex cursor-pointer list-none items-center gap-1.5 rounded-control text-sm text-muted transition-colors hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-12 [&::-webkit-details-marker]:hidden">
+        <svg class="h-3.5 w-3.5 transition-transform group-open:rotate-90" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        Або вставити JSON текстом
+      </summary>
       <div class="mt-2 space-y-2">
-        <UiTextarea v-model="pasted" :rows="4" size="sm" placeholder="[{ &quot;id&quot;: 1, &quot;parent&quot;: 0, &quot;name&quot;: &quot;…&quot;, &quot;children&quot;: [] }]" />
+        <UiTextarea v-model="pasted" :rows="4" size="sm" aria-label="JSON дерева" placeholder="[{ &quot;id&quot;: 1, &quot;parent&quot;: 0, &quot;name&quot;: &quot;…&quot;, &quot;children&quot;: [] }]" />
         <UiButton size="sm" :disabled="!pasted.trim()" @click="applyRaw(pasted, 'вставлений текст')">
           Показати
         </UiButton>
@@ -279,7 +284,7 @@ function onSelect(files: File[]) {
     <UiAlert v-if="error" tone="danger" title="Не вдалося прочитати дані">{{ error }}</UiAlert>
 
     <UiAlert v-if="duplicateIds.length" tone="warning" title="Повторювані id">
-      {{ duplicateIds.length }} вузлів мають неунікальний id (напр. {{ duplicateIds[0] }}). Рядки
+      Неунікальних id: {{ duplicateIds.length }}, наприклад {{ duplicateIds[0] }}. Рядки
       ключуються за id, тож виділення й фокус працюватимуть неправильно.
     </UiAlert>
 

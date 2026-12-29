@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '~/composables/useUiText'
 /**
  * Три крапки, що пульсують. CSS-анімація без SVG і без залежностей.
  *
@@ -30,7 +31,7 @@ defineSlots<Record<string, never>>()
     <span class="ui-loading-dot" aria-hidden="true" />
     <span class="ui-loading-dot" aria-hidden="true" />
     <span class="ui-loading-dot" aria-hidden="true" />
-    <span class="sr-only">{{ label }}</span>
+    <span class="sr-only">{{ uiText(label) }}</span>
   </span>
 </template>
 

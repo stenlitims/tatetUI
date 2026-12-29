@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import UiSwipeActions from '~/components/ui/UiSwipeActions.vue'
 
 interface Item {
   id: number

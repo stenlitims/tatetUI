@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useLazyTeleport } from '~/composables/useLazyTeleport'
+import { swallowClicks, useFloatingLayer } from '~/composables/useOverlayStack'
+import { uiText } from '~/composables/useUiText'
 import type { ComponentPublicInstance } from 'vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 /*
@@ -7,10 +10,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
  */
 import { NuxtLink } from '#components'
 import {
-  computeAnchoredPanelPosition,
   getOverlayChildZIndex,
   getVisibleViewport,
   listenViewportChanges,
+  placeAnchoredPanel,
   viewportMaxWidth,
 } from '~/utils/overlayPosition'
 
@@ -50,7 +53,7 @@ const props = withDefaults(
     /**
      * Пункти меню. Пункт із `children` стає кнопкою з панеллю, без них —
      * звичайним посиланням: `to` — маршрут через NuxtLink, `href` — пряма
-     * адреса.
+     * адреса. Без адреси пункт — кнопка: дію («Вийти») виконує `@select`.
      */
     items: NavigationMenuItem[]
     /**
@@ -180,7 +183,6 @@ const rootTouchZone =
 const navEl = ref<HTMLElement | null>(null)
 const panelEl = ref<HTMLElement | null>(null)
 const triggerRefs = new Map<string, HTMLElement>()
-const teleportReady = shallowRef(false)
 const panelPosition = shallowRef<Record<string, string>>({ top: '0px', left: '0px', zIndex: '1100' })
 const baseId = useId()
 
@@ -199,6 +201,19 @@ function setOpen(id: string | null) {
 
 const activeItem = computed(() => props.items.find(item => item.id === openId.value && item.children?.length))
 const panelId = computed(() => activeItem.value ? `${baseId}-${activeItem.value.id}-panel` : undefined)
+const teleportReady = useLazyTeleport(() => !!activeItem.value, () => close(false))
+
+/*
+ * Escape і клік «повз» — через спільний стек шарів. Власна обробка Escape
+ * стояла на самих пунктах: закрите меню забирало його в модалки навколо, а
+ * відкрите мишею в Safari, де клік не дає кнопці фокуса, його не бачило.
+ */
+const layer = useFloatingLayer({
+  elements: () => [navEl.value, panelEl.value],
+  onEscape: () => close(true),
+  onPointerDownOutside: () => close(false),
+})
+watch(() => !!activeItem.value, (isOpen) => (isOpen ? layer.activate() : layer.deactivate()), { immediate: true })
 
 function setTriggerRef(id: string, value: Element | ComponentPublicInstance | null) {
   const element = value instanceof HTMLElement ? value : value && '$el' in value ? value.$el as HTMLElement : null
@@ -210,21 +225,28 @@ const isSectionCurrent = (item: NavigationMenuItem) =>
   !!item.current || !!item.children?.some(child => child.current)
 
 /*
- * Атрибути посилання. aria-current додається лише для поточного пункту:
- * ключ зі значенням undefined перезаписав би aria-current, який RouterLink
- * сам ставить точно активному маршруту.
+ * Пункт без адреси — дія через @select, тобто кнопка. <a> без href у фокус
+ * став би й з tabindex, а на Enter і Space не реагував би.
  */
-function linkAttrs(item: NavigationMenuItem | NavigationMenuChild) {
-  const current = item.current ? { 'aria-current': 'page' } : {}
-  if (item.disabled) return { ...current, 'aria-disabled': 'true', tabindex: -1 }
-  if (item.to) return { ...current, to: item.to }
-  if (item.href) return { ...current, href: item.href }
-  // Пункт без адреси — дія через @select; tabindex робить <a> фокусованим.
-  return { ...current, tabindex: 0 }
+function linkTag(item: NavigationMenuItem | NavigationMenuChild) {
+  if (!item.to && !item.href) return 'button'
+  return item.to && !item.disabled ? NuxtLink : 'a'
 }
 
-const linkTag = (item: NavigationMenuItem | NavigationMenuChild) =>
-  item.to && !item.disabled ? NuxtLink : 'a'
+/*
+ * Атрибути пункту. aria-current додається лише для поточного: ключ зі
+ * значенням undefined перезаписав би aria-current, який RouterLink сам
+ * ставить точно активному маршруту.
+ */
+function linkAttrs(item: NavigationMenuItem | NavigationMenuChild) {
+  const attrs = {
+    ...(item.current ? { 'aria-current': 'page' } : {}),
+    ...(linkTag(item) === 'button' ? { type: 'button' } : {}),
+  }
+  if (item.disabled) return { ...attrs, 'aria-disabled': 'true', tabindex: -1 }
+  if (item.to) return { ...attrs, to: item.to }
+  return item.href ? { ...attrs, href: item.href } : attrs
+}
 
 const enabledRootItems = computed(() =>
   props.items.map((item, index) => ({ item, index })).filter(({ item }) => !item.disabled),
@@ -263,18 +285,23 @@ function updatePosition() {
   if (!trigger) return
   const rect = trigger.getBoundingClientRect()
   const viewport = getVisibleViewport()
-  const point = computeAnchoredPanelPosition(
-    rect,
-    { width: panelEl.value?.offsetWidth || 320, height: panelEl.value?.offsetHeight || 160 },
-    viewport,
-    props.placement,
-  )
-  panelPosition.value = {
+  const point = placeAnchoredPanel(rect, panelEl.value, viewport, props.placement, {
+    fallback: { width: 320, height: 160 },
+  })
+  const style: Record<string, string> = {
     top: `${Math.round(point.top)}px`,
     left: `${Math.round(point.left)}px`,
     maxWidth: viewportMaxWidth(viewport),
     zIndex: String(getOverlayChildZIndex(trigger)),
   }
+  // Панель, вища за вікно, гортається сама: сторінка під нею нижніх пунктів
+  // не покаже, бо панель їде за тригером. Без потреби overflow не ставимо —
+  // він обрізав би кільця фокуса.
+  if (!point.fits) {
+    style.maxHeight = `${Math.floor(point.maxHeight)}px`
+    style.overflowY = 'auto'
+  }
+  panelPosition.value = style
 }
 
 async function open(item: NavigationMenuItem, focusChild = false) {
@@ -306,6 +333,8 @@ function activate(item: NavigationMenuItem | NavigationMenuChild) {
  * інакше фокус падав у панель, що зникає, або за кінець документа.
  */
 function onRootKeydown(event: KeyboardEvent, index: number, item: NavigationMenuItem) {
+  // Alt+← чи Cmd+← — це «Назад» браузера, а не сусідній пункт.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   if (event.key === 'Tab') {
     if (event.shiftKey || openId.value !== item.id) return
     const first = childLinks()[0]
@@ -319,12 +348,12 @@ function onRootKeydown(event: KeyboardEvent, index: number, item: NavigationMenu
   else if (event.key === 'Home') focusRoot(index, 'first')
   else if (event.key === 'End') focusRoot(index, 'last')
   else if (event.key === 'ArrowDown' && item.children?.length) void open(item, true)
-  else if (event.key === 'Escape') close(false)
   else return
   event.preventDefault()
 }
 
 function onPanelKeydown(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   const items = childLinks()
   const current = items.indexOf(document.activeElement as HTMLElement)
   const trigger = openId.value ? triggerRefs.get(openId.value) : undefined
@@ -343,7 +372,7 @@ function onPanelKeydown(event: KeyboardEvent) {
   else if (event.key === 'ArrowUp') next = (current - 1 + items.length) % items.length
   else if (event.key === 'Home') next = 0
   else if (event.key === 'End') next = items.length - 1
-  else if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+  else if (event.key === 'ArrowLeft') {
     close(true)
     event.preventDefault()
     return
@@ -365,36 +394,29 @@ function onFocusOut(event: FocusEvent) {
   close(false)
 }
 
-function onPointerDown(event: PointerEvent) {
-  const target = event.target as Node | null
-  if (!openId.value || !target) return
-  if (navEl.value?.contains(target) || panelEl.value?.contains(target)) return
-  close(false)
-}
-
 let stopViewport: (() => void) | null = null
 
 watch(openId, async (value) => {
   if (!value) return
   await nextTick()
   updatePosition()
+  // Вузол панелі спільний для всіх груп: після прокрученої наступна
+  // відкривалася б із середини.
+  if (panelEl.value) panelEl.value.scrollTop = 0
 })
 
 onMounted(() => {
-  teleportReady.value = true
-  document.addEventListener('pointerdown', onPointerDown, true)
   stopViewport = listenViewportChanges(updatePosition)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onPointerDown, true)
   stopViewport?.()
   triggerRefs.clear()
 })
 </script>
 
 <template>
-  <nav ref="navEl" :aria-label="ariaLabel" @focusout="onFocusOut">
+  <nav ref="navEl" :aria-label="uiText(ariaLabel)" @focusout="onFocusOut">
     <ul class="flex flex-wrap items-center gap-1">
       <li v-for="(item, index) in items" :key="item.id">
         <button
@@ -445,6 +467,7 @@ onBeforeUnmount(() => {
       enter-from-class="-translate-y-1 opacity-0"
       leave-active-class="transition duration-(--duration-fast) ease-in"
       leave-to-class="-translate-y-1 opacity-0"
+      @before-leave="swallowClicks"
     >
       <!-- tabindex="-1": клік по полях панелі (не по посиланню) лишає фокус
            усередині, і focusout не закриває панель під курсором. -->
@@ -453,7 +476,7 @@ onBeforeUnmount(() => {
         :id="panelId"
         ref="panelEl"
         tabindex="-1"
-        class="fixed rounded-overlay border border-line bg-dropdown shadow-overlay"
+        class="scrollbar-thin fixed overscroll-contain rounded-overlay border border-line bg-dropdown shadow-overlay"
         :class="metrics[size].panel"
         :style="{ ...panelPosition, width: panelWidth }"
         @keydown="onPanelKeydown"
@@ -465,7 +488,7 @@ onBeforeUnmount(() => {
               :is="linkTag(child)"
               v-bind="linkAttrs(child)"
               data-nav-link
-              class="relative block rounded-control text-ink transition-colors hover:bg-hover active:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50 aria-[current=page]:bg-hover aria-[current=page]:text-accent"
+              class="relative block w-full rounded-control text-left text-ink transition-colors hover:bg-hover active:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:pointer-events-none aria-disabled:opacity-50 aria-[current=page]:bg-hover aria-[current=page]:text-accent"
               :class="metrics[size].child"
               @click="activate(child)"
             >

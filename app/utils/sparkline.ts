@@ -9,6 +9,8 @@
  * горизонталь — у довільних одиницях, які однаково розтягнуться.
  */
 
+import { uiText } from '~/composables/useUiText'
+
 export interface SparkPoint {
   x: number
   y: number
@@ -84,9 +86,16 @@ function f(value: number): string {
   return String(Math.round(value * 100) / 100)
 }
 
-/** Ламана через усі точки відрізка. */
+/**
+ * Ламана через усі точки відрізка.
+ *
+ * Точка без сусідів — відрізок нульової довжини (`h0`): самого `M` браузер
+ * не малює, і ряд з одного значення чи день між двома пропусками зникали.
+ * З круглими кінцями лінії такий відрізок — крапка завтовшки з лінію.
+ */
 export function linearPath(points: readonly SparkPoint[]): string {
-  return points.map((point, i) => `${i ? 'L' : 'M'}${f(point.x)},${f(point.y)}`).join('')
+  const path = points.map((point, i) => `${i ? 'L' : 'M'}${f(point.x)},${f(point.y)}`).join('')
+  return points.length === 1 ? `${path}h0` : path
 }
 
 /*
@@ -200,13 +209,16 @@ export function sparkBars(
  */
 export function sparkSummary(data: readonly number[], format: (value: number) => string): string {
   const finite = data.filter((value) => Number.isFinite(value))
-  if (!finite.length) return 'Немає даних'
+  if (!finite.length) return uiText('Немає даних')
   const first = finite[0]!
   const last = finite[finite.length - 1]!
-  if (finite.length === 1) return `Одне значення: ${format(first)}`
-  const trend = last > first ? 'зростання' : last < first ? 'спад' : 'без змін'
-  return (
-    `${trend}: від ${format(first)} до ${format(last)}, ` +
-    `мінімум ${format(Math.min(...finite))}, максимум ${format(Math.max(...finite))}`
-  )
+  if (finite.length === 1) return uiText('Одне значення: {value}', { value: format(first) })
+  const trend = uiText(last > first ? 'зростання' : last < first ? 'спад' : 'без змін')
+  return uiText('{trend}: від {from} до {to}, мінімум {min}, максимум {max}', {
+    trend,
+    from: format(first),
+    to: format(last),
+    min: format(Math.min(...finite)),
+    max: format(Math.max(...finite)),
+  })
 }

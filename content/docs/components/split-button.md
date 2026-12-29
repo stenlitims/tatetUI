@@ -8,6 +8,8 @@ dependsOn:
   - app/utils/overlayPosition.ts
   - app/composables/useOverlayStack.ts
   - app/composables/useFocusTrap.ts
+  - app/composables/useUiText.ts
+  - app/utils/uiFieldStyles.ts
 emitDescriptions:
   click: Натиснуто головну кнопку.
   select: Обрано пункт із меню альтернатив. Приходить сам пункт, а не лише його id.
@@ -70,8 +72,10 @@ order: 60
 сусідні кнопки як незв'язані, і призначення каретки лишається невідомим.
 
 Каретка не має власного тексту, тож її ім'я приходить із `menuLabel`, а
-символ `▼` прихований через `aria-hidden`.
+іконка прихована через `aria-hidden`.
 
 ArrowDown на головній кнопці відкриває меню, Enter чи Space на каретці —
 теж, одразу з фокусом на першому пункті. Далі працює клавіатура `UiMenu`:
-стрілки й typeahead по пунктах, Escape закриває й повертає фокус на тригер.
+стрілки й typeahead по пунктах, Escape закриває й повертає фокус на ту
+кнопку, з якої меню відкрили: на «Зберегти» наступний Enter запустив би
+головну дію.

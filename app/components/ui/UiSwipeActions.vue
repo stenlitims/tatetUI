@@ -143,7 +143,12 @@ const unbind: (() => void)[] = []
 onMounted(() => {
   const el = rootEl.value
   if (!el) return
+  // Не @click.capture: подію, яку вже бачив один обробник Vue, наступний,
+  // повішений у ту саму мілісекунду, пропускає. Клік одразу після монтування
+  // не доходив би до рядка споживача.
+  el.addEventListener('click', onClickCapture, true)
   unbind.push(
+    () => el.removeEventListener('click', onClickCapture, true),
     bindSwipe(el, {
       direction: 'left',
       canStart: () => !props.disabled && props.actions.length > 0,
@@ -182,7 +187,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- touch-pan-y: горизонтальний рух — жест рядка, вертикальний — прокрутка списку. -->
-  <div ref="rootEl" class="relative touch-pan-y touch-pinch-zoom overflow-clip" @click.capture="onClickCapture">
+  <div ref="rootEl" class="relative touch-pan-y touch-pinch-zoom overflow-clip">
     <!-- Дії рендеряться лише поки рядок зсунуто: у довгому списку не множимо кнопки. -->
     <div v-if="visible" data-swipe-actions class="absolute inset-y-0 right-0 flex" :style="{ width: `${actionsWidth}px` }">
       <button

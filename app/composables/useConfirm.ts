@@ -46,6 +46,8 @@ const DEFAULTS: Required<Omit<ConfirmOptions, 'input'>> & { input: ConfirmInputO
 const isOpen = ref(false)
 const options = ref({ ...DEFAULTS })
 const inputValue = ref('')
+/** Скільки разів новий діалог витіснив відкритий: вікно те саме, а питання вже інше. */
+const replaced = ref(0)
 
 // shallowRef: тут лежить функція, і робити її реактивною глибоко немає сенсу.
 const resolvePromise = shallowRef<((value: never) => void) | null>(null)
@@ -55,6 +57,11 @@ function settle(value: boolean | string | null) {
   resolvePromise.value = null
   isOpen.value = false
   resolve?.(value as never)
+}
+
+/** Відмова: `null` для prompt, `false` для решти. */
+function cancel() {
+  settle(options.value.input ? null : false)
 }
 
 export function useConfirm() {
@@ -80,7 +87,10 @@ export function useConfirm() {
     // «скасовано». Інакше його проміс не зарезолвиться ніколи, і await на
     // ньому зависне назавжди. Значення — те саме, що дала б кнопка
     // скасування ТОГО діалога: витіснений prompt чекає на string | null.
-    if (resolvePromise.value) settle(options.value.input ? null : false)
+    if (resolvePromise.value) {
+      cancel()
+      replaced.value += 1
+    }
 
     resolvePromise.value = resolve
 
@@ -122,12 +132,23 @@ export function useConfirm() {
     })
   }
 
+  /**
+   * Закрити відкритий діалог без відповіді — його проміс отримає відмову, як
+   * від кнопки «Скасувати». Для переходу на іншу сторінку: інакше питання про
+   * запис, якого на екрані вже немає, лишалося б відкритим. Без відкритого
+   * діалогу нічого не робить.
+   */
+  function cancelConfirm(): void {
+    if (resolvePromise.value) cancel()
+  }
+
   return {
     confirm,
     alert,
     prompt: promptText,
+    cancelConfirm,
     // Нижче — для UiConfirmDialog; у прикладному коді не потрібне.
-    _state: { isOpen, options, inputValue },
+    _state: { isOpen, options, inputValue, replaced },
     _accept: () => {
       const input = options.value.input
       if (input) {
@@ -137,6 +158,6 @@ export function useConfirm() {
       }
       settle(true)
     },
-    _cancel: () => settle(options.value.input ? null : false),
+    _cancel: cancel,
   }
 }

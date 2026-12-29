@@ -70,18 +70,40 @@ const trapStack: TrapEntry[] = [];
 const hiddenStates = new Map<HTMLElement, HiddenState>();
 let listenersAttached = false;
 
+// checkVisibility — для закритого <details>: рамки в його вмісту є, а Tab туди
+// не заходить.
 const isVisible = (element: HTMLElement): boolean =>
   element.getClientRects().length > 0 &&
+  element.checkVisibility?.() !== false &&
   window.getComputedStyle(element).visibility !== "hidden";
 
-const getFocusable = (container: HTMLElement): HTMLElement[] =>
-  Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (element) => !element.hasAttribute("inert") && isVisible(element)
-  );
+/** Увімкнений (і не через <fieldset disabled>), не під inert, видимий. */
+const isReachable = (element: HTMLElement): boolean =>
+  !element.matches(":disabled") && !element.closest("[inert]") && isVisible(element);
 
-/** Чи дійде до елемента Tab: не під inert, видимий, без tabindex="-1". */
+/**
+ * Радіокнопки з одним `name` — одна зупинка Tab: вибрана, інакше та, де вже
+ * стоїть фокус, інакше перша. Пастка, що рахувала кожну, чекала фокуса на
+ * останній кнопці групи, а браузер ішов далі просто з вибраної.
+ */
+const isRadioStop = (element: HTMLElement): boolean => {
+  if (!(element instanceof HTMLInputElement) || element.type !== "radio" || !element.name) return true;
+  const group = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    (radio) => radio.name === element.name && radio.form === element.form
+  );
+  const stop =
+    group.find((radio) => radio.checked) ??
+    group.find((radio) => radio === document.activeElement) ??
+    group.find(isReachable);
+  return stop === element;
+};
+
+/**
+ * Чи дійде до елемента Tab. Атрибут, а не властивість `tabIndex`: у
+ * contenteditable вона -1, хоча Tab на ньому зупиняється.
+ */
 const isTabbable = (element: HTMLElement): boolean =>
-  element.tabIndex >= 0 && !element.closest("[inert]") && isVisible(element);
+  !(Number(element.getAttribute("tabindex")) < 0) && isReachable(element) && isRadioStop(element);
 
 /** Елементи контейнера в порядку, у якому їх обходить Tab. */
 export const getTabbable = (container: ParentNode): HTMLElement[] =>
@@ -130,29 +152,23 @@ const onKeyDown = (event: KeyboardEvent): void => {
     return;
   }
 
-  const focusable = getFocusable(container);
-  if (focusable.length === 0) {
-    event.preventDefault();
-    container.focus({ preventScroll: true });
+  const tabbable = getTabbable(container);
+  // Чи є куди йти далі в цей бік — за порядком у DOM, а не за збігом із крайнім
+  // елементом: фокус може стояти й там, де Tab не зупиняється (tabindex="-1").
+  const ahead = event.shiftKey
+    ? Node.DOCUMENT_POSITION_PRECEDING
+    : Node.DOCUMENT_POSITION_FOLLOWING;
+  if (
+    active &&
+    container.contains(active) &&
+    tabbable.some((element) => active.compareDocumentPosition(element) & ahead)
+  ) {
     return;
   }
 
-  const first = focusable[0]!;
-  const last = focusable[focusable.length - 1]!;
-  const isInside = active ? container.contains(active) : false;
-
-  if (event.shiftKey) {
-    if (!isInside || active === first || active === container) {
-      event.preventDefault();
-      last.focus({ preventScroll: true });
-    }
-    return;
-  }
-
-  if (!isInside || active === last) {
-    event.preventDefault();
-    first.focus({ preventScroll: true });
-  }
+  event.preventDefault();
+  const target = event.shiftKey ? tabbable[tabbable.length - 1] : tabbable[0];
+  (target ?? container).focus({ preventScroll: true });
 };
 
 const onFocusIn = (event: FocusEvent): void => {
@@ -165,8 +181,7 @@ const onFocusIn = (event: FocusEvent): void => {
   // Витягуємо фокус назад лише з того, що ми самі сховали як фон.
   if (!isInHiddenBackground(entry, target)) return;
 
-  const focusable = getFocusable(container);
-  (focusable[0] ?? container).focus({ preventScroll: true });
+  (getTabbable(container)[0] ?? container).focus({ preventScroll: true });
 };
 
 const attachListeners = (): void => {
@@ -285,6 +300,11 @@ export const useFocusTrap = (
     // Дефолт — сама панель, а не перший інпут: на мобільних автофокус в
     // інпуті одразу піднімає клавіатуру і з'їдає пів екрана.
     (target ?? container).focus({ preventScroll: true });
+    // Вимкнене чи приховане поле фокуса не бере: він лишився б на сторінці,
+    // яка зараз стане inert, — тобто впав би в <body>.
+    if (target && !container.contains(document.activeElement)) {
+      container.focus({ preventScroll: true });
+    }
 
     hideBackground(entry, container);
   };

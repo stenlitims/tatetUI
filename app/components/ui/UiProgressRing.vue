@@ -66,9 +66,13 @@ const normalizedValue = computed(() => {
   return Math.min(Math.max(props.modelValue, 0), normalizedMax.value)
 })
 
-const percent = computed(() =>
-  normalizedValue.value == null ? null : Math.round((normalizedValue.value / normalizedMax.value) * 100),
-)
+// 100% — лише коли справді все, як в UiProgress: 1999 із 2000 замикало
+// кільце, хоча робота ще триває.
+const percent = computed(() => {
+  if (normalizedValue.value == null) return null
+  const share = (normalizedValue.value / normalizedMax.value) * 100
+  return share >= 100 ? 100 : Math.min(99, Math.round(share))
+})
 
 /*
  * Геометрія в пікселях самого кільця, а не у фіксованому viewBox 0 0 24 24:

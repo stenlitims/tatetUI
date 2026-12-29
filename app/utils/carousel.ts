@@ -83,3 +83,20 @@ export function rubberBandDelta(delta: number, edges: { atStart: boolean; atEnd:
 export function swipeDirection(dx: number): 'previous' | 'next' {
   return dx > 0 ? 'previous' : 'next'
 }
+
+/**
+ * Скільки кроків до іншого слайда по колу і в який бік — найкоротшим
+ * шляхом: з останнього на перший це крок уперед, а не назад через усю
+ * карусель. Коли боки рівні (два слайди), вирішує знак `prefer`.
+ */
+export function loopStep(from: number, to: number, count: number, prefer = to - from): number {
+  const forward = (((to - from) % count) + count) % count
+  const backward = forward - count
+  if (forward === -backward) return prefer < 0 ? backward : forward
+  return forward < -backward ? forward : backward
+}
+
+/** Місце на нескінченній стрічці, зведене у вікно з `count` місць від `start`. */
+export function loopPlace(place: number, start: number, count: number): number {
+  return start + ((((place - start) % count) + count) % count)
+}

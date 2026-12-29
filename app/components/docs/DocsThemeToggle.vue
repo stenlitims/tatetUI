@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import UiMenu from '~/components/ui/UiMenu.vue'
 import { useTheme, type ThemePreference } from '~/composables/useTheme'
+import { touchTargetClass } from '~/utils/uiFieldStyles'
 
 const { isDark, preference, setPreference } = useTheme()
 
@@ -34,7 +35,8 @@ function choose(value: ThemePreference, event: MouseEvent, close: () => void) {
       <button
         type="button"
         v-bind="triggerAttrs"
-        class="relative flex h-9 w-9 items-center justify-center rounded-control border border-line text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:h-12 pointer-coarse:after:w-12 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']"
+        class="relative flex h-9 w-9 items-center justify-center rounded-control border border-line text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        :class="touchTargetClass"
         aria-label="Тема оформлення"
         @click="toggle"
       >
@@ -73,7 +75,7 @@ function choose(value: ThemePreference, event: MouseEvent, close: () => void) {
         type="button"
         role="menuitemradio"
         :aria-checked="preference === option.value"
-        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-hover focus:outline-none focus-visible:bg-hover"
+        class="flex w-full items-center gap-2 px-3 py-3 text-left text-base transition-colors hover:bg-hover focus:outline-none focus-visible:bg-hover md:py-2 md:text-sm"
         :class="preference === option.value ? 'text-ink' : 'text-muted'"
         @click="choose(option.value, $event, toggle)"
       >

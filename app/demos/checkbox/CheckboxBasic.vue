@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiCheckbox from '~/components/ui/UiCheckbox.vue'
 
 const newsletter = shallowRef(true)
 const partial = shallowRef(true)

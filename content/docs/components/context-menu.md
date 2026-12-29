@@ -8,10 +8,11 @@ dependsOn:
   - app/utils/overlayPosition.ts
   - app/composables/useOverlayStack.ts
   - app/composables/useFocusTrap.ts
+  - app/utils/touch.ts
 emitDescriptions:
   update:modelValue: Меню відкрито або закрито.
   open: Меню відкрилося. Аргумент — елемент, для якого його відкрили (з `targetSelector` — рядок списку).
-  close: Меню закрилося.
+  close: Меню закрилося — вибір, Escape, клік поза ним чи `close`. Зміна `v-model` у батька події не шле.
 status: stable
 order: 45
 ---
@@ -20,6 +21,10 @@ order: 45
 
 ::component-preview{name="context-menu-basic" stage="min-h-64"}
 ::
+
+`v-model` необов'язковий: без нього меню тримає стан саме, а закрити його з
+пункту дає `close` зі слота. З `disabled` на тому самому місці відкривається
+системне меню браузера.
 
 ## API
 
@@ -61,7 +66,9 @@ order: 45
 Shift+F10 та клавіша Context Menu відкривають меню без миші. ArrowUp,
 ArrowDown, Home і End переміщують фокус між доступними `menuitem`, друк
 літери — на пункт, що з неї починається. Escape закриває й повертає фокус на
-target, Tab закриває й веде до елемента після target.
+target, Tab закриває й веде до елемента після target. Вимкнені пункти стрілки
+минають. Дія, що сама ставить фокус — «Перейменувати» показує поле, — його не
+втрачає: на target він повертається лише із самого меню.
 
 ## Дотик
 

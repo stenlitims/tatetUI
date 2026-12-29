@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUpdate, ref } from 'vue'
+import { computed, nextTick, onBeforeUpdate, onMounted, ref, watch } from 'vue'
+import { useSlidingIndicator } from '~/composables/useSlidingIndicator'
 
 /**
  * Сегментний перемикач: вибір ОДНОГО взаємовиключного значення з 2–4
@@ -73,6 +74,8 @@ const tabStopIndex = computed(() => {
 
 function onKeydown(event: KeyboardEvent, index: number) {
   if (props.disabled) return
+  // Alt+← чи Cmd+← — це «Назад» браузера: вибір вони міняти не мають.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   if (!['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
     return
   }
@@ -93,8 +96,37 @@ function onKeydown(event: KeyboardEvent, index: number) {
   void nextTick(() => optionEls.value[target.index]?.focus())
 }
 
+/*
+ * Заливка обраного сегмента — окремий елемент, що ковзає між варіантами (як
+ * у pills-вкладках). `null` — нічого не обрано або ще не виміряно: тоді
+ * сегмент малює заливку сам.
+ */
+const trackEl = ref<HTMLElement | null>(null)
+const segments = () => optionEls.value.filter((element): element is HTMLButtonElement => !!element)
+const { rect: indicator, start, refresh } = useSlidingIndicator(
+  () => trackEl.value,
+  segments,
+  () => {
+    const index = props.options.findIndex((option) => option.value === props.modelValue)
+    return optionEls.value[index] ?? undefined
+  },
+)
+onMounted(start)
+watch(
+  [() => props.modelValue, () => props.options, () => props.size, () => props.block],
+  () => void nextTick(refresh),
+  { deep: true },
+)
+
+defineExpose({
+  /** Ставить фокус на обраний варіант, а якщо його немає — на перший доступний. */
+  focus: () => optionEls.value[tabStopIndex.value]?.focus(),
+})
+
+// Сегменти, що не вмістилися в рядок, переходять у наступний, а не за край
+// екрана. shrink-0: у тісному рядку поступається сусід, як і раніше.
 const trackClass = computed(() => [
-  'gap-1 rounded-control bg-hover p-1',
+  'relative max-w-full shrink-0 flex-wrap gap-1 rounded-control bg-hover p-1',
   props.block ? 'flex w-full' : 'inline-flex',
 ])
 
@@ -113,7 +145,7 @@ const segmentClass = (option: ToggleOption) => [
   'pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[\'\'] pointer-coarse:after:h-12 pointer-coarse:after:w-12',
   props.block ? 'flex-1' : '',
   option.value === props.modelValue
-    ? 'bg-card text-ink shadow-card'
+    ? [indicator.value ? '' : 'bg-thumb shadow-card', 'text-ink']
     : 'text-muted hover:text-ink',
   (props.disabled || option.disabled) && option.value !== props.modelValue
     ? 'cursor-not-allowed opacity-50'
@@ -122,7 +154,18 @@ const segmentClass = (option: ToggleOption) => [
 </script>
 
 <template>
-  <div role="radiogroup" :aria-label="ariaLabel" :class="trackClass">
+  <div ref="trackEl" role="radiogroup" :aria-label="ariaLabel" :class="trackClass">
+    <!-- Перед кнопками в DOM: заливка лежить під текстом сегмента. -->
+    <span
+      v-if="indicator"
+      aria-hidden="true"
+      class="pointer-events-none absolute left-0 top-0 rounded-[calc(var(--radius-control)_-_0.125rem)] bg-thumb shadow-card transition-[transform,width,height] duration-(--duration-slow) ease-emphasized"
+      :style="{
+        transform: `translate(${indicator.left}px, ${indicator.top}px)`,
+        width: `${indicator.width}px`,
+        height: `${indicator.height}px`,
+      }"
+    />
     <button
       v-for="(option, index) in options"
       :key="option.value"

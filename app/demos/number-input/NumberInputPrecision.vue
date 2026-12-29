@@ -8,7 +8,7 @@ const weight = ref<number | null>(null)
 
 <template>
   <div class="grid w-full max-w-md gap-4">
-    <!-- Поза фокусом — згруповане «14 762,50», у фокусі — сире «14762.5». -->
+    <!-- Поза фокусом — згруповане «14 762,50», у фокусі — сире «14762,5». -->
     <UiNumberInput
       v-model="price"
       label="Ціна"

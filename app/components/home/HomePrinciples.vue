@@ -140,8 +140,8 @@ const checks = [
         <article class="rounded-overlay border border-line bg-card p-6 shadow-card md:col-span-4">
           <h3 class="text-lg font-semibold text-ink">Документація не розходиться з кодом</h3>
           <p class="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-            Таблиці API генеруються з самих компонентів, а десять перевірок
-            валять збірку, щойно сторінка й код розійшлися.
+            Таблиці API генеруються з самих компонентів, а одна команда
+            показує кожне місце, де сторінка й код розійшлися.
           </p>
           <div class="mt-5 overflow-x-auto rounded-card border border-line bg-subtle p-4 font-mono text-[13px] leading-6">
             <p class="text-muted"><span class="select-none text-accent">$ </span>bun run check:docs</p>

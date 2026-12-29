@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import { computed, useId, watch } from 'vue'
 import { useConfirm } from '~/composables/useConfirm'
 import UiButton from './UiButton.vue'
 import UiInput from './UiInput.vue'
@@ -19,7 +19,7 @@ import UiModal from './UiModal.vue'
 defineSlots<Record<string, never>>()
 
 const { _state, _accept, _cancel } = useConfirm()
-const { isOpen, options, inputValue } = _state
+const { isOpen, options, inputValue, replaced } = _state
 
 const open = computed({
   get: () => isOpen.value,
@@ -66,11 +66,39 @@ const initialFocus = computed(() => {
   return '[data-confirm-accept]'
 })
 
+/*
+ * Новий діалог поверх відкритого міняє вміст того самого вікна, і
+ * `initialFocus` модалки вдруге не спрацьовує. Фокус із «Підтвердити»
+ * опинявся на «Видалити» — той самий Enter за інерцією, від якого захищає
+ * правило вище, — або зникав разом із кнопкою. Лише якщо він справді в
+ * цьому вікні чи загублений: із шару поверх діалогу його не забираємо.
+ */
+watch(replaced, () => {
+  const target = document.querySelector<HTMLElement>(initialFocus.value)
+  const active = document.activeElement
+  if (target && (active === document.body || target.closest('[aria-modal]')?.contains(active))) {
+    target.focus({ preventScroll: true })
+  }
+}, { flush: 'post' })
+
+/*
+ * `required` забороняє ПІДТВЕРДИТИ порожнє, а не піти з діалогу. Раніше він
+ * вимикав і хрестик, і Escape: на екрані стояла жива кнопка «Скасувати», а
+ * клавіатура й системне «назад» мовчали. Без виходу діалог лишається тільки
+ * тоді, коли викликач прибрав і скасування, — тоді відповідь обов'язкова.
+ */
+const closable = computed(() => !(options.value.input?.required && options.value.hideCancel))
+
 function onKeydown(event: KeyboardEvent) {
   // Enter у полі введення підтверджує — інакше єдиний спосіб завершити
   // prompt це тягнутися мишкою до кнопки. Enter, що завершує набір через
   // IME, — ще не відповідь.
-  if (event.key === 'Enter' && !event.isComposing && canAccept.value) _accept()
+  if (event.key !== 'Enter' || event.isComposing || !canAccept.value) return
+  // Фокус повертається на кнопку, з якої відкрили діалог, ще до кінця цього
+  // натискання: без preventDefault Enter натискав і її, і prompt відкривався
+  // знову.
+  event.preventDefault()
+  _accept()
 }
 </script>
 
@@ -80,12 +108,12 @@ function onKeydown(event: KeyboardEvent) {
     :title="options.title"
     size="sm"
     :close-on-backdrop="!options.input"
-    :closable="!options.input?.required"
+    :closable="closable"
     :initial-focus="initialFocus"
     :role="options.input ? 'dialog' : 'alertdialog'"
     :aria-describedby="options.message ? messageId : undefined"
   >
-    <p v-if="options.message" :id="messageId" class="text-pretty text-muted">{{ options.message }}</p>
+    <p v-if="options.message" :id="messageId" class="text-pretty wrap-anywhere text-muted">{{ options.message }}</p>
 
     <UiInput
       v-if="options.input"

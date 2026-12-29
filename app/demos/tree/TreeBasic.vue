@@ -37,11 +37,12 @@ const lastClick = ref('—')
 </script>
 
 <template>
-  <div class="max-w-sm">
+  <div class="w-full max-w-sm">
     <UiTree
       v-model="selected"
       v-model:expanded="expanded"
       :items="items"
+      aria-label="Сторінки сайтів"
       @item-click="lastClick = $event.node.label"
     />
     <p class="mt-2 text-xs text-muted">

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiContextMenu from '~/components/ui/UiContextMenu.vue'
 import { menuItemClass } from '~/utils/uiFieldStyles'
 
 const open = shallowRef(false)
@@ -29,9 +30,9 @@ function select(label: string, target: HTMLElement | null, close: () => void) {
       </ul>
     </template>
     <template #content="{ close, target }">
-      <button role="menuitem" :class="[menuItemClass, 'rounded-control text-ink']" @click="select('Перейменувати', target, close)">Перейменувати</button>
-      <button role="menuitem" :class="[menuItemClass, 'rounded-control text-ink']" @click="select('Завантажити', target, close)">Завантажити</button>
-      <button role="menuitem" :class="[menuItemClass, 'rounded-control text-danger']" @click="select('Видалити', target, close)">Видалити</button>
+      <button role="menuitem" :class="[menuItemClass, 'text-ink']" @click="select('Перейменувати', target, close)">Перейменувати</button>
+      <button role="menuitem" :class="[menuItemClass, 'text-ink']" @click="select('Завантажити', target, close)">Завантажити</button>
+      <button role="menuitem" :class="[menuItemClass, 'text-danger']" @click="select('Видалити', target, close)">Видалити</button>
     </template>
   </UiContextMenu>
   <p class="mt-3 text-sm text-muted">Остання дія: {{ action }}</p>

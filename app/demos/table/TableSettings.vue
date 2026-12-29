@@ -19,9 +19,9 @@ interface Row extends Record<string, unknown> {
 const headers: TableHeader[] = [
   { value: 'sku', text: 'SKU', width: 80, sortable: true, required: true },
   { value: 'name', text: 'Назва', width: 170, sortable: true, flex: true },
-  { value: 'vendor', text: 'Постачальник', width: 120, sortable: true },
+  { value: 'vendor', text: 'Постачальник', width: 145, sortable: true },
   { value: 'price', text: 'Ціна', width: 90, sortable: true, align: 'right' },
-  { value: 'stock', text: 'Залишок', width: 80, sortable: true, align: 'right' },
+  { value: 'stock', text: 'Залишок', width: 105, sortable: true, align: 'right' },
   { value: 'note', text: 'Примітка', width: 150, clamp: 2 },
 ]
 
@@ -41,11 +41,12 @@ const items = ref<Row[]>([
       :headers="headers"
       :items="items"
       table-id="demo-catalog"
-      :settings-version="2"
+      :settings-version="3"
       max-height="18rem"
       sticky-header
       sticky-column
       mobile-cards
+      aria-label="Каталог товарів"
     >
       <template #cell-price="{ item }">{{ (item.price as number).toLocaleString('uk') }} ₴</template>
     </UiTable>

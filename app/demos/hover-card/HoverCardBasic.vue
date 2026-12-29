@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiAvatar from '~/components/ui/UiAvatar.vue'
+import UiHoverCard from '~/components/ui/UiHoverCard.vue'
 
 const open = shallowRef(false)
 </script>

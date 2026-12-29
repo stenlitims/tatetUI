@@ -22,6 +22,12 @@ const ROOT = new URL('..', import.meta.url).pathname
 const CONTENT_DIR = join(ROOT, 'content/docs')
 const PORT = 3471
 const BASE = `http://127.0.0.1:${PORT}`
+/**
+ * Скільки файлів сторінка просить наперед. Головній вистачає 45. Одного разу
+ * кожна сторінка тягнула всі демо сайту — 432 файли, 668 КБ, — і на око цього
+ * не видно: сторінка від того не ламається.
+ */
+const MAX_PREFETCH = 60
 
 async function collectRoutes(dir: string): Promise<string[]> {
   const out: string[] = []
@@ -66,7 +72,7 @@ async function main() {
     components: { docs: string; registry: string; download: string; markdown: string; api: string }[]
   }
   const docsRoutes = await collectRoutes(CONTENT_DIR)
-  const distributionRoutes = ['/llms.txt', '/llms-full.txt', '/registry/index.json', '/registry/downloads.json']
+  const distributionRoutes = ['/api/search.json', '/llms.txt', '/llms-full.txt', '/registry/index.json', '/registry/downloads.json']
   distributionRoutes.push(...docsRoutes.map(route => `/registry${route}.md`))
   for (const item of index.components) {
     distributionRoutes.push(item.registry, item.download, item.markdown, item.api)
@@ -95,14 +101,21 @@ async function main() {
         else if (route.endsWith('.json') || route.startsWith('/api/component-meta/')) {
           const data = await res.json()
           if (route.startsWith('/api/component-meta/') && !data.meta) failures.push(`${route} → missing API metadata`)
+          if (route === '/api/search.json') {
+            // Назви пропсів сервер бере з іншого маршруту: якщо той змовчав, пошук просто перестає їх знаходити.
+            const named = (data as { id: string; content: string }[]).some(({ id, content }) => id.endsWith('#api') && content)
+            if (!named) failures.push(`${route} → no prop names in the search index`)
+          }
         } else if (route.endsWith('.zip')) {
           const bytes = new Uint8Array(await res.arrayBuffer())
           if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) failures.push(`${route} → invalid ZIP`)
-        } else if (index.components.some(item => item.docs === route)) {
-          const item = index.components.find(item => item.docs === route)!
+        } else if (route === '/' || docsRoutes.includes(route)) {
           const html = await res.text()
-          if (!html.includes(`href="${item.download}"`)) failures.push(`${route} → missing ZIP link in server-rendered HTML`)
-          if (!html.includes(`href="${item.registry}"`)) failures.push(`${route} → missing registry link in server-rendered HTML`)
+          const prefetched = html.match(/<link rel="prefetch"/g)?.length ?? 0
+          if (prefetched > MAX_PREFETCH) failures.push(`${route} → prefetches ${prefetched} files`)
+          const item = index.components.find(item => item.docs === route)
+          if (item && !html.includes(`href="${item.download}"`)) failures.push(`${route} → missing ZIP link in server-rendered HTML`)
+          if (item && !html.includes(`href="${item.registry}"`)) failures.push(`${route} → missing registry link in server-rendered HTML`)
         } else if (/\.(md|txt)$/.test(route)) {
           if (/^\s*<!doctype html/i.test(await res.text())) failures.push(`${route} → HTML instead of text`)
         }

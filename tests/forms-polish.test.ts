@@ -408,10 +408,12 @@ describe('UiRadioGroup', () => {
 })
 
 describe('UiSlider', () => {
-  it('змінна заливки стоїть на самому range: правило .ui-slider її більше не перебиває', async () => {
-    mounted = await mountComponent(UiSlider, { modelValue: 60, label: 'Гучність' })
-    const range = host().querySelector<HTMLInputElement>('input[type="range"]')!
-    expect(range.style.getPropertyValue('--fill-percent')).toBe('60%')
+  it('заливка доходить рівно до центру ручки', async () => {
+    // Рядком, а не з DOM: calc() із множенням happy-dom у left не приймає.
+    const html = await renderToString(createSSRApp(UiSlider, { modelValue: 60, label: 'Гучність' }))
+    const thumb = html.match(/left:calc\((0\.6 [^"]*)\);?"/)?.[1]
+    expect(thumb).toBeTruthy()
+    expect(html).toContain(`right:calc(100% - calc(${thumb}))`)
   })
 })
 
@@ -560,7 +562,7 @@ describe('UiMultiSelect', () => {
     const trigger = host().querySelector<HTMLButtonElement>('[role="combobox"]')!
     trigger.click()
     await settle()
-    const clearAll = document.body.querySelector<HTMLButtonElement>('[aria-label="Зняти все"]')!
+    const clearAll = [...document.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Зняти все')!
     clearAll.focus()
     expect(key(clearAll, 'Tab').defaultPrevented).toBe(false)
     await settle()

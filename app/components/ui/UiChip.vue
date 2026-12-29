@@ -145,7 +145,7 @@ const removeClass = computed(() =>
   >
     <span
       v-if="dot"
-      class="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-current"
+      class="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-current forced-colors:bg-[CanvasText]"
       aria-hidden="true"
     />
     <slot v-else name="icon" />

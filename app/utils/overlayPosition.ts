@@ -238,10 +238,25 @@ export function dropdownPanelStyle(anchor: Element, panel: HTMLElement | null): 
  * Стежить за розміром панелі, поки вона відкрита: відфільтрований чи
  * підвантажений список міняє висоту, і панель, перевернута догори,
  * відклеювалася від поля — між ними лишалася діра на кілька пунктів.
+ *
+ * Виклик — у наступному кадрі, а не всередині спостерігача: `callback` міняє
+ * розмір тієї самої панелі, і коли водночас ріс і її власник (тег, доданий із
+ * відкритих підказок), вікно отримувало помилку «ResizeObserver loop
+ * completed with undelivered notifications».
  */
 export function observePanelSize(panel: HTMLElement | null, callback: () => void): () => void {
   if (!panel || typeof ResizeObserver === 'undefined') return () => {}
-  const observer = new ResizeObserver(() => callback())
+  let frame: number | null = null
+  const observer = new ResizeObserver(() => {
+    frame ??= requestAnimationFrame(() => {
+      frame = null
+      callback()
+    })
+  })
   observer.observe(panel)
-  return () => observer.disconnect()
+  return () => {
+    observer.disconnect()
+    if (frame !== null) cancelAnimationFrame(frame)
+    frame = null
+  }
 }

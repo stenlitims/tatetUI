@@ -1,13 +1,16 @@
 <script setup lang="ts" generic="T">
+import { uiText } from '~/composables/useUiText'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useReducedMotion } from '~/composables/useReducedMotion'
 import {
   dragAxis,
-  dragThreshold,
+  loopPlace,
+  loopStep,
   rubberBandDelta,
   shouldAdvance,
   swipeDirection,
 } from '~/utils/carousel'
+import { claimSwipe, swipeClaimed } from '~/utils/swipe'
 
 const props = withDefaults(
   defineProps<{
@@ -15,7 +18,7 @@ const props = withDefaults(
     items: T[]
     /** Індекс поточного слайда. Використовуйте через `v-model`. */
     modelValue?: number
-    /** З останнього слайда переходити на перший. */
+    /** З останнього слайда — на перший і навпаки, далі в той самий бік, без перемотування. */
     loop?: boolean
     /**
      * Автоматичне гортання. Вимикається саме собою при
@@ -52,13 +55,20 @@ const emit = defineEmits<{
 }>()
 
 defineSlots<{
+  /** Вміст слайда. */
   slide: (props: { item: T; index: number; active: boolean }) => unknown
+  /** Іконка кнопки «Назад». */
   previous?: (props: { disabled: boolean }) => unknown
+  /** Іконка кнопки «Вперед». */
   next?: (props: { disabled: boolean }) => unknown
 }>()
 
 const reducedMotion = useReducedMotion()
+const sectionEl = ref<HTMLElement | null>(null)
+const viewportEl = ref<HTMLElement | null>(null)
 const trackEl = ref<HTMLElement | null>(null)
+const previousEl = ref<HTMLElement | null>(null)
+const nextEl = ref<HTMLElement | null>(null)
 const hovering = shallowRef(false)
 const focused = shallowRef(false)
 const autoplayPaused = shallowRef(false)
@@ -95,32 +105,100 @@ const shouldAutoplay = computed(() =>
   && !reducedMotion.value
   && count.value > 1
   && !(props.pauseOnHover && hovering.value)
-  && !focused.value,
+  && !focused.value
+  // Палець веде слайд: перехід за таймером вирвав би його з-під пальця.
+  && !dragging.value,
 )
 
 // Поріг свайпу від ширини треку + флік: «недотягнуті» змахи на телефоні —
 // найпоширеніша скарга на каруселі з фіксованим порогом у пікселях.
 
+/*
+ * З `loop` трек їде нескінченною стрічкою: з останнього слайда на перший —
+ * крок уперед, а не назад крізь усі. Слайди не дублюються (копія повторила б
+ * id і зачиталася б двічі): кожен переставляється власним transform на
+ * потрібне місце, поки його не видно. Коли трек доїхав, стрічка
+ * повертається до початкових місць — без анімації, на екрані той самий слайд.
+ */
+const looping = computed(() => props.loop && count.value > 1)
+const position = shallowRef(current.value)
+const windowStart = shallowRef(0)
+const snapped = shallowRef(false)
+/** Місця, які трек ще може показати, доки їде. */
+let reach = { low: position.value, high: position.value }
+/** Бік останньої команди: для двох слайдів «вперед» і «назад» — той самий індекс. */
+let direction = 0
+
+watch(current, (to, from) => {
+  const side = direction
+  direction = 0
+  snapped.value = false
+  if (!looping.value || reducedMotion.value) return rest(to)
+  const start = position.value
+  const end = start + loopStep(from, to, count.value, side || undefined)
+  reach = { low: Math.min(reach.low, start, end), high: Math.max(reach.high, start, end) }
+  if (reach.high - reach.low >= count.value) {
+    // Кліки швидші за анімацію: слайдів не вистачає на весь шлях, і позаду
+    // зяяла б порожнеча. Доводимо попередній крок одразу.
+    finishMotion()
+    reach = { low: Math.min(start, end), high: Math.max(start, end) }
+  }
+  position.value = end
+  windowStart.value = reach.low
+})
+
+function finishMotion() {
+  const track = trackEl.value
+  if (!track) return
+  track.style.transition = 'none'
+  void track.offsetWidth
+  track.style.transition = ''
+}
+
+/** Кожен слайд — на своєму початковому місці. */
+function rest(index: number) {
+  position.value = index
+  windowStart.value = 0
+  reach = { low: index, high: index }
+}
+
+function settle() {
+  if (!looping.value) return
+  snapped.value = true
+  rest(current.value)
+}
+
 const trackStyle = computed(() => ({
-  transform: `translate3d(calc(${-current.value * 100}% + ${dragOffset.value}px), 0, 0)`,
+  transform: `translate3d(calc(${-(looping.value ? position.value : current.value) * 100}% + ${dragOffset.value}px), 0, 0)`,
 }))
 
-function goTo(index: number) {
+function slideStyle(index: number) {
+  if (!looping.value) return undefined
+  const shift = loopPlace(position.value + index - current.value, windowStart.value, count.value) - index
+  return shift ? { transform: `translateX(${shift * 100}%)` } : undefined
+}
+
+function moveTo(index: number, side: -1 | 0 | 1) {
   if (!count.value) return
   let next = index
   if (props.loop) next = (index + count.value) % count.value
   else next = Math.max(0, Math.min(count.value - 1, index))
   if (next === current.value) return
+  direction = side
   emit('update:modelValue', next)
   emit('change', next)
 }
 
+function goTo(index: number) {
+  moveTo(index, 0)
+}
+
 function previous() {
-  if (!previousDisabled.value) goTo(current.value - 1)
+  if (!previousDisabled.value) moveTo(current.value - 1, -1)
 }
 
 function next() {
-  if (!nextDisabled.value) goTo(current.value + 1)
+  if (!nextDisabled.value) moveTo(current.value + 1, 1)
 }
 
 function clearTimer() {
@@ -134,7 +212,7 @@ function syncTimer() {
   if (!shouldAutoplay.value || typeof window === 'undefined') return
   timer = window.setInterval(() => {
     if (!props.loop && current.value === count.value - 1) goTo(0)
-    else goTo(current.value + 1)
+    else next()
   }, Math.max(1000, props.interval))
 }
 
@@ -154,7 +232,8 @@ function isOwnKeyTarget(event: KeyboardEvent) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (!isOwnKeyTarget(event)) return
+  // Alt+← і ⌘+← — «назад» у браузері, а не попередній слайд.
+  if (!isOwnKeyTarget(event) || event.altKey || event.ctrlKey || event.metaKey) return
   if (event.key === 'ArrowLeft') previous()
   else if (event.key === 'ArrowRight') next()
   else if (event.key === 'Home') goTo(0)
@@ -171,6 +250,7 @@ function onPointerDown(event: PointerEvent) {
   // Клік, синтезований попереднім скрол-жестом, міг не відбутися: прапорець
   // не сміє дожити до наступного справжнього кліку користувача.
   swallowNextClick = false
+  lastDragDistance = 0
   activePointerId = event.pointerId
   startX = event.clientX
   startY = event.clientY
@@ -190,6 +270,11 @@ function onPointerMove(event: PointerEvent) {
   if (activePointerId === null || event.pointerId !== activePointerId) return
 
   if (axis === null) {
+    // Рух уже веде вкладена карусель чи свайп усередині слайда.
+    if (swipeClaimed(event)) {
+      activePointerId = null
+      return
+    }
     const judged = dragAxis(event.clientX - startX, event.clientY - startY)
     if (judged === null) return
     axis = judged
@@ -198,6 +283,7 @@ function onPointerMove(event: PointerEvent) {
       return
     }
     dragging.value = true
+    snapped.value = false
     // Вказівник іде за пальцем навіть поза компонентом: без capture палець,
     // що з'їхав на 5px убік, обривав перетягування pointerleave'ом і трек
     // різко смикався назад.
@@ -208,12 +294,24 @@ function onPointerMove(event: PointerEvent) {
       // Вказівник уже пішов — жест завершиться на pointerup/cancel природно.
     }
   }
+  if (axis === 'y') return
+  // Екран стеку чи шторка навколо каруселі не їде разом зі слайдом.
+  claimSwipe(event)
 
   const delta = rubberBandDelta(event.clientX - startX, {
-    atStart: !props.loop && current.value === 0,
-    atEnd: !props.loop && current.value === count.value - 1,
+    atStart: !looping.value && current.value === 0,
+    atEnd: !looping.value && current.value === count.value - 1,
   })
-  dragOffset.value = delta
+  if (!looping.value) {
+    dragOffset.value = delta
+    return
+  }
+  // Сусіди — по обидва боки; єдиний сусід — з того, куди тягнуть. Далі за
+  // них стрічки немає, тож і тягнути далі за ширину слайда нікуди.
+  windowStart.value = count.value > 2 || delta > 0 ? position.value - 1 : position.value
+  reach = { low: position.value, high: position.value }
+  const limit = trackWidth || Infinity
+  dragOffset.value = Math.max(-limit, Math.min(limit, delta))
 }
 
 function endDrag(event: PointerEvent) {
@@ -260,6 +358,8 @@ let swallowNextClick = false
  * відпущений над посиланням усередині слайда, відкривав би його.
  */
 function onClickCapture(event: MouseEvent) {
+  // Enter чи пробіл на кнопці: жесту перед таким кліком не було.
+  if (event.detail === 0) return
   if (swallowNextClick) {
     swallowNextClick = false
     event.preventDefault()
@@ -272,6 +372,11 @@ function onClickCapture(event: MouseEvent) {
   event.stopPropagation()
 }
 
+/** Картинку й посилання браузер тягне сам — і обриває жест pointercancel'ом. */
+function onDragstart(event: DragEvent) {
+  if (props.draggable) event.preventDefault()
+}
+
 function onVisibilityChange() {
   // Вкладка у фоні — таймер усе одно тікає в більшості браузерів, тож
   // користувач повертався б на слайд, що сам застрибнув у бік. Пауза
@@ -281,19 +386,51 @@ function onVisibilityChange() {
 
 watch([shouldAutoplay, () => props.interval], syncTimer)
 watch([count, () => props.modelValue], () => {
-  if (props.modelValue !== current.value) emit('update:modelValue', current.value)
+  // Слайди ще вантажаться: обрізати індекс нема чим, а збережений загубився б.
+  if (count.value && props.modelValue !== current.value) emit('update:modelValue', current.value)
 }, { immediate: true })
 
+/*
+ * Слайд із фокусом стає inert, а стрілка на краю — disabled: фокус падав у
+ * <body>, де ← і → уже нічого не гортають. Забираємо його на саму карусель
+ * до того, як оновиться DOM.
+ */
+watch([current, previousDisabled, nextDisabled], ([index], [oldIndex]) => {
+  const active = document.activeElement
+  if (!active) return
+  const lost =
+    (active === previousEl.value && previousDisabled.value)
+    || (active === nextEl.value && nextDisabled.value)
+    || (index !== oldIndex && trackEl.value?.contains(active))
+  if (lost) sectionEl.value?.focus({ preventScroll: true })
+})
+
 onMounted(() => {
+  // Не @click.capture: подію, яку вже бачив один обробник Vue, наступний,
+  // повішений у ту саму мілісекунду, пропускає. Клік одразу після монтування
+  // не доходив би до кнопки споживача в слайді.
+  viewportEl.value?.addEventListener('click', onClickCapture, true)
   syncTimer()
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 onBeforeUnmount(() => {
+  viewportEl.value?.removeEventListener('click', onClickCapture, true)
   clearTimer()
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
-defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true }, play: () => { autoplayPaused.value = false } })
+defineExpose({
+  /** Попередній слайд. На першому без `loop` не робить нічого. */
+  previous,
+  /** Наступний слайд. На останньому без `loop` не робить нічого. */
+  next,
+  /** Перехід до слайда за індексом, від нуля. */
+  goTo,
+  /** Призупиняє автопрокрутку, як і кнопка паузи. */
+  pause: () => { autoplayPaused.value = true },
+  /** Продовжує автопрокрутку. */
+  play: () => { autoplayPaused.value = false },
+})
 </script>
 
 <template>
@@ -303,9 +440,10 @@ defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true 
     на 375px вона виходила за край на 38px з кожного боку.
   -->
   <section
+    ref="sectionEl"
     role="region"
-    aria-roledescription="carousel"
-    :aria-label="ariaLabel"
+    :aria-roledescription="uiText('карусель')"
+    :aria-label="uiText(ariaLabel)"
     class="relative w-full min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset"
     tabindex="0"
     @keydown="onKeydown"
@@ -318,6 +456,7 @@ defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true 
     @pointerup="endDrag"
     @pointercancel="cancelDrag"
     @pointerleave="cancelDrag"
+    @dragstart="onDragstart"
   >
     <!--
       touch-pan-y: горизонтальний рух забирає карусель, вертикальний
@@ -325,26 +464,28 @@ defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true 
       вирішується однаково і в браузері, і в компоненті.
     -->
     <div
+      ref="viewportEl"
       :aria-live="shouldAutoplay ? 'off' : 'polite'"
       class="relative isolate touch-pan-y overflow-hidden rounded-overlay"
       :class="dragging ? 'select-none' : ''"
-      @click.capture="onClickCapture"
     >
       <div
         ref="trackEl"
-        class="flex w-full will-change-transform transition-transform duration-(--duration-slow) ease-emphasized motion-reduce:transition-none"
-        :class="dragging ? 'transition-none' : ''"
+        class="flex w-full will-change-transform"
+        :class="dragging || snapped ? 'transition-none' : 'transition-transform duration-(--duration-slow) ease-emphasized motion-reduce:transition-none'"
         :style="trackStyle"
+        @transitionend.self="settle"
       >
         <div
           v-for="(item, index) in items"
           :key="index"
           class="w-full shrink-0"
           role="group"
-          aria-roledescription="slide"
-          :aria-label="`${index + 1} з ${count}`"
+          :aria-roledescription="uiText('слайд')"
+          :aria-label="uiText('{current} з {total}', { current: index + 1, total: count })"
           :aria-hidden="index === current ? undefined : 'true'"
           :inert="index !== current"
+          :style="slideStyle(index)"
         >
           <slot name="slide" :item="item" :index="index" :active="index === current" />
         </div>
@@ -359,9 +500,10 @@ defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true 
            blur читаються на будь-якому наповненні слайда. -->
       <button
         v-if="count > 1"
+        ref="previousEl"
         type="button"
         :disabled="previousDisabled"
-        aria-label="Попередній слайд"
+        :aria-label="uiText('Попередній слайд')"
         class="absolute left-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-card/85 text-ink shadow-card backdrop-blur-sm transition-colors hover:bg-card active:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:hidden"
         data-carousel-control
         @click="previous"
@@ -375,9 +517,10 @@ defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true 
 
       <button
         v-if="count > 1"
+        ref="nextEl"
         type="button"
         :disabled="nextDisabled"
-        aria-label="Наступний слайд"
+        :aria-label="uiText('Наступний слайд')"
         class="absolute right-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-card/85 text-ink shadow-card backdrop-blur-sm transition-colors hover:bg-card active:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:hidden"
         data-carousel-control
         @click="next"
@@ -390,7 +533,7 @@ defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true 
       </button>
     </div>
 
-    <div v-if="count > 1" class="mt-3 flex items-center justify-center gap-1" role="group" aria-label="Вибір слайда">
+    <div v-if="count > 1" class="mt-3 flex items-center justify-center gap-1" role="group" :aria-label="uiText('Вибір слайда')">
       <!--
         Індикатор-пігулка: активна розтягується, решта — точки. Видима
         мета 24×24, але на дотику невидима зона 44×44 через ::after
@@ -402,7 +545,7 @@ defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true 
         type="button"
         class="ui-carousel-dot group relative flex h-6 w-6 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         data-carousel-control
-        :aria-label="`Перейти до слайда ${index + 1}`"
+        :aria-label="uiText('Перейти до слайда {number}', { number: index + 1 })"
         :aria-current="index === current ? 'true' : undefined"
         @click="goTo(index)"
       >
@@ -417,7 +560,7 @@ defineExpose({ previous, next, goTo, pause: () => { autoplayPaused.value = true 
         type="button"
         class="pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[''] pointer-coarse:after:h-12 pointer-coarse:after:w-12 relative ms-2 flex h-9 w-9 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         data-carousel-control
-        :aria-label="autoplayPaused ? 'Продовжити автопрокрутку' : 'Призупинити автопрокрутку'"
+        :aria-label="uiText(autoplayPaused ? 'Продовжити автопрокрутку' : 'Призупинити автопрокрутку')"
         @click="toggleAutoplay"
       >
         <svg v-if="autoplayPaused" class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

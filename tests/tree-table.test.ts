@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   branchSelection,
-  cascadeSelect,
+  branchKeys,
   filterTree,
   flattenTree,
   indexTree,
@@ -271,20 +271,13 @@ describe('indexTree', () => {
   })
 })
 
-describe('cascadeSelect', () => {
-  it('позначення гілки бере сам вузол і всіх нащадків', () => {
-    expect(cascadeSelect([], index, 11, true)).toEqual([11, 111, 112])
-  })
-
-  it('зняття гілки прибирає рівно її, лишаючи решту в тому ж порядку', () => {
-    const selected = cascadeSelect([7], index, 1, true)
-    expect(selected).toEqual([7, 1, 11, 111, 112, 12])
-    expect(cascadeSelect(selected, index, 11, false)).toEqual([7, 1, 12])
+describe('branchKeys', () => {
+  it('гілка — це сам вузол і всі нащадки', () => {
+    expect(branchKeys(index, 11)).toEqual([11, 111, 112])
   })
 
   it('незбиральні вузли не потрапляють у каскад', () => {
-    const canSelect = (id: string | number) => id !== 111
-    expect(cascadeSelect([], index, 11, true, canSelect)).toEqual([11, 112])
+    expect(branchKeys(index, 11, (id) => id !== 111)).toEqual([11, 112])
   })
 })
 

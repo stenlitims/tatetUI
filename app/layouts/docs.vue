@@ -2,11 +2,12 @@
 import { ref, watch } from 'vue'
 import UiDrawer from '~/components/ui/UiDrawer.vue'
 import DocsFooter from '~/components/docs/DocsFooter.vue'
-import DocsLogo from '~/components/docs/DocsLogo.vue'
+import DocsHomeLink from '~/components/docs/DocsHomeLink.vue'
 import DocsSearch from '~/components/docs/DocsSearch.vue'
 import DocsSkipLink from '~/components/docs/DocsSkipLink.vue'
 import DocsSidebar from '~/components/docs/DocsSidebar.vue'
 import DocsThemeToggle from '~/components/docs/DocsThemeToggle.vue'
+import { touchTargetClass } from '~/utils/uiFieldStyles'
 
 const mobileNavOpen = ref(false)
 const route = useRoute()
@@ -25,7 +26,8 @@ watch(() => route.path, () => (mobileNavOpen.value = false))
     >
       <button
         type="button"
-        class="relative -ml-1 flex h-9 w-9 items-center justify-center rounded-control text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:h-12 pointer-coarse:after:w-12 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']"
+        class="relative -ml-1 flex h-9 w-9 items-center justify-center rounded-control text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+        :class="touchTargetClass"
         aria-label="Відкрити навігацію"
         @click="mobileNavOpen = true"
       >
@@ -34,13 +36,7 @@ watch(() => route.path, () => (mobileNavOpen.value = false))
         </svg>
       </button>
 
-      <NuxtLink
-        to="/"
-        class="rounded-control focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label="tatetUI — на головну"
-      >
-        <DocsLogo />
-      </NuxtLink>
+      <DocsHomeLink />
 
       <div class="ml-auto flex items-center gap-2">
         <DocsSearch />

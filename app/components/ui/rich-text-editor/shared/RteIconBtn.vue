@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { touchTargetClass } from '~/utils/uiFieldStyles'
 import RteIcon from './RteIcon.vue'
 import type { RteIconName } from './icons'
@@ -12,28 +13,33 @@ import type { RteIconName } from './icons'
  * застигав на тому значенні, що діяло при першому обчисленні, тоді як
  * утиліта `text-muted` на тому самому елементі перемикалася коректно.
  *
- * Заразом це прибирає єдиний у бібліотеці острівець власних CSS-класів:
- * решта компонентів стилізується утилітами.
+ * `mousedown.prevent`: натискання мишею не забирає фокус із тексту. Інакше
+ * виділення на мить гасло б, а на планшеті ще й ховалася б клавіатура.
  *
- * Розміри `h-9 md:h-8` — щільність тулбара. Раніше було `h-11 md:h-8` з
- * посиланням на fieldSizes.sm, але поля на мобільному тепер 45px
- * (h-12), а тулбар не поле: кнопки мають лишатися компактними, зону
- * дотику пальцю дає невидима зона 45×45 (W3C 2.5.8, touchTargetClass),
- * а не заливка. Раніше коментар її обіцяв, а класу не було: на телефоні
- * ціль лишалась 34px. У вихідному
- * проєкті було `h-7 sm:h-8`, тобто на мобільному МЕНШЕ — перевернуто
- * відносно правила дому, і обидва розміри нижче порога влучності пальця.
+ * Недоступна кнопка — `aria-disabled`, а не `disabled`: «Скасувати», що
+ * вимкнулося під фокусом, скидало б його на початок сторінки. Справжній
+ * `disabled` приходить від `<fieldset>` усієї панелі, і тоді її пригашує
+ * сама панель: дві прозорості одна на одній робили б ряд плямистим.
  */
-withDefaults(
+const props = withDefaults(
   defineProps<{
     icon: RteIconName
     /** Підпис для скрінрідера і нативної підказки. Обов'язковий. */
     title: string
-    /** Кнопка відповідає активному стану під курсором. */
+    /** Стан під курсором. Без значення кнопка — разова дія, а не перемикач. */
     active?: boolean
     disabled?: boolean
+    /**
+     * Шеврон: кнопка відкриває панель. `false` — кнопка тієї ж ширини, але без
+     * нього: ряд не зсувається, коли вона стає меню.
+     */
+    caret?: boolean
+    /** Колір смужки під іконкою: поточний колір тексту чи маркера. */
+    barColor?: string | null
+    /** `bar` — щільний ряд десктопа, `row` — ряд на телефоні, `sheet` — шторка. */
+    size?: 'bar' | 'row' | 'sheet'
   }>(),
-  {},
+  { active: undefined, disabled: false, caret: undefined, barColor: null, size: 'bar' },
 )
 
 const emit = defineEmits<{
@@ -41,24 +47,42 @@ const emit = defineEmits<{
 }>()
 
 defineSlots<Record<string, never>>()
+
+/*
+ * Пальцю — справжній розмір, а не невидима зона: кнопки ряду стоять впритул,
+ * і зона 45×45 накривала б сусідню. На телефоні в ряду лише три кнопки з
+ * проміжком, тож там зони сходяться рівно краями.
+ */
+const SIZES = {
+  bar: 'h-8 min-w-8 pointer-coarse:h-12 pointer-coarse:min-w-12',
+  row: `h-10 min-w-10 ${touchTargetClass}`,
+  sheet: 'h-12 min-w-12 border',
+} as const
+
+const tone = computed(() => {
+  const sheet = props.size === 'sheet'
+  if (props.active) return sheet ? 'border-accent-solid bg-primary-50 text-accent' : 'bg-hover text-accent'
+  return [
+    sheet ? 'border-line text-ink' : 'text-muted',
+    'enabled:not-aria-disabled:hover:bg-hover enabled:not-aria-disabled:hover:text-ink enabled:not-aria-disabled:active:bg-hover aria-expanded:bg-hover',
+  ].join(' ')
+})
 </script>
 
 <template>
+  <!-- aria-pressed — лише перемикачу: у кнопки меню є aria-expanded. -->
   <button
     type="button"
-    class="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 md:h-8 md:w-8"
-    :class="[
-      touchTargetClass,
-      active
-        ? 'bg-hover text-accent'
-        : 'text-muted hover:bg-hover hover:text-ink active:bg-hover disabled:hover:bg-transparent',
-    ]"
+    class="relative inline-flex shrink-0 items-center justify-center rounded-control transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed aria-disabled:cursor-not-allowed not-disabled:aria-disabled:opacity-40"
+    :class="[SIZES[size], tone, caret === undefined ? '' : 'w-10 gap-0.5']"
     :title="title"
     :aria-label="title"
-    :aria-pressed="active"
-    :disabled="disabled"
-    @click="emit('click', $event)"
+    :aria-pressed="caret === undefined && !$attrs['aria-haspopup'] ? active : undefined"
+    :aria-disabled="disabled || undefined"
+    @mousedown.prevent
+    @click="!disabled && emit('click', $event)"
   >
-    <RteIcon :name="icon" />
+    <RteIcon :name="icon" :bar-color="barColor" />
+    <RteIcon v-if="caret" name="chevronDown" size="sm" class="opacity-70" />
   </button>
 </template>

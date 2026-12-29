@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import UiCopyButton from '~/components/ui/UiCopyButton.vue'
+import { touchTargetClass } from '~/utils/uiFieldStyles'
 import type { RegistryDownload } from '~~/shared/types/registry'
 import downloads from '~~/public/registry/downloads.json'
 
@@ -13,7 +14,8 @@ const entry = computed(() => catalog[props.name])
 if (!entry.value) throw createError({ statusCode: 500, statusMessage: `Missing component download: ${props.name}` })
 const config = useRuntimeConfig()
 const registryUrl = computed(() => new URL(`/registry/components/${props.name}.json`, config.public.siteUrl).href)
-const linkClass = 'inline-flex min-h-10 items-center justify-center rounded-control border border-line px-3 py-2 text-sm font-medium text-ink transition-colors hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+// Розміри — як у UiCopyButton поруч: посилання були вищі за кнопку й дрібніші за неї.
+const linkClass = `relative inline-flex h-10 items-center justify-center rounded-control border border-line bg-card px-4 text-base font-medium text-ink transition-colors hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:px-3.5 md:text-sm ${touchTargetClass}`
 </script>
 
 <template>
@@ -30,11 +32,25 @@ const linkClass = 'inline-flex min-h-10 items-center justify-center rounded-cont
       <a :href="entry.markdown" :class="linkClass">Документація Markdown</a>
       <UiCopyButton :text="registryUrl" label="Копіювати URL для агента" variant="outline" size="md" />
     </div>
-    <details class="mt-4 border-t border-line pt-3 text-sm">
-      <summary class="cursor-pointer text-muted">Файли для перенесення · {{ entry.files.length }}</summary>
-      <ul class="mt-3 space-y-2">
+    <details class="group mt-4 border-t border-line pt-3 text-sm">
+      <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 min-h-12 rounded-control text-muted transition-colors hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0 md:py-1 [&::-webkit-details-marker]:hidden">
+        <svg
+          class="h-3.5 w-3.5 transition-transform group-open:rotate-90"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m9 6 6 6-6 6" />
+        </svg>
+        Файли для перенесення · {{ entry.files.length }}
+      </summary>
+      <ul class="md:mt-3 md:space-y-2">
         <li v-for="file in entry.files" :key="file.path" class="flex min-w-0 items-start justify-between gap-3">
-          <a :href="file.url" class="min-w-0 break-all rounded-control font-mono text-xs text-accent underline-offset-4 hover:underline">{{ file.path }}</a>
+          <a :href="file.url" class="inline-flex min-h-12 min-w-0 items-center break-all rounded-control font-mono text-xs text-accent underline-offset-4 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0">{{ file.path }}</a>
         </li>
       </ul>
       <p v-if="Object.keys(entry.dependencies).length" class="mt-3 text-muted">

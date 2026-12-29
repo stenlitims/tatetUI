@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import UiButton from '~/components/ui/UiButton.vue'
 import UiCommandPalette from '~/components/ui/UiCommandPalette.vue'
+import UiKbd from '~/components/ui/UiKbd.vue'
 
 const open = ref(false)
 const lastAction = ref('—')
@@ -46,9 +47,7 @@ function onSelect(payload: { groupId: string; item: string }) {
     <!-- Ctrl+K / Cmd+K працює глобально — це повноцінний хоткей демо, не
          декорація. Спробуйте і з клавіатури. -->
     <p class="text-sm text-muted">
-      Або натисніть <kbd class="rounded border border-line bg-subtle px-1.5 py-0.5 text-xs text-ink">Ctrl</kbd>
-      <span class="text-muted">+</span>
-      <kbd class="rounded border border-line bg-subtle px-1.5 py-0.5 text-xs text-ink">K</kbd>
+      Або натисніть <UiKbd :combo="['mod', 'K']" />
     </p>
 
     <p class="text-sm text-muted">Остання дія: {{ lastAction }}</p>

@@ -32,12 +32,18 @@
   /* Дочірній комбінатор — навмисно: інакше правило дісталося б кожній парі
      сусідів усередині демо й таблиць. Ціна в тому, що воно ламається від
      будь-якої зайвої обгортки; саме тому клас .docs-prose стоїть просто на
-     ContentRenderer. Це стережеться перевіркою №9 у scripts/check-docs.ts. */
+     ContentRenderer. Це стережеться перевіркою №9 у scripts/check-docs.ts.
+
+     Те саме стосується КОЖНОГО правила нижче. h2, h3, p, pre і code довго
+     стояли з пробілом замість `>`, і заголовок усередині демо діставав
+     відступ розділу статті: UiPageHeader стояв на 56px нижче за свої
+     крихти, UiTimeline — на 26px нижче за край картки. У проєкті, куди
+     компонент скопіювали, цього немає — тобто брехав знову еталон. */
   .docs-prose > * + * {
     margin-top: 1.25em;
   }
 
-  .docs-prose h2 {
+  .docs-prose > h2 {
     margin-top: 2.5em;
     margin-bottom: 0.75em;
     padding-bottom: 0.35em;
@@ -48,18 +54,12 @@
     scroll-margin-top: calc(var(--header-height) + 1rem);
   }
 
-  .docs-prose h3 {
+  .docs-prose > h3 {
     margin-top: 2em;
     margin-bottom: 0.5em;
     font-size: 1.15rem;
     font-weight: 600;
     scroll-margin-top: calc(var(--header-height) + 1rem);
-  }
-
-  .docs-prose p,
-  .docs-prose ul,
-  .docs-prose ol {
-    color: var(--ink);
   }
 
   .docs-prose > ul,
@@ -102,17 +102,30 @@
   }
 
   /* Інлайн-код. :not(pre code) — інакше правило перебиває токени Shiki
-     всередині блоків і підсвітка перетворюється на однотонний текст. */
-  .docs-prose :not(pre) > code {
+     всередині блоків і підсвітка перетворюється на однотонний текст.
+     Код трапляється на будь-якій глибині (комірка, пункт списку), тож `>`
+     тут не підходить — сцени демо виключено за атрибутом data-demo. */
+  .docs-prose :not(pre) > code:not([data-demo] *) {
     padding: 0.15em 0.4em;
     border-radius: 0.3rem;
     background-color: var(--bg-subtle);
     border: 1px solid var(--line);
     font-size: 0.875em;
     font-family: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, monospace;
+    /* Шлях до файлу не має пробілів, тож на 360px один
+       `app/components/ui/table/ColumnSettings.vue` розсував УСЮ сторінку на
+       29px. anywhere, а не break-word: лише воно зменшує min-content. */
+    overflow-wrap: anywhere;
   }
 
-  .docs-prose pre {
+  /* У таблиці — навпаки, break-word: з anywhere колонка назв стискалася до
+     кількох літер, і `placement` рвалося посеред слова навіть на широкому
+     екрані. Ширшою за екран таблиця бути може: вона прокручується сама. */
+  .docs-prose td code:not([data-demo] *) {
+    overflow-wrap: break-word;
+  }
+
+  .docs-prose > pre {
     overflow-x: auto;
     padding: 1rem 1.15rem;
     border: 1px solid var(--line);
@@ -125,7 +138,7 @@
     tab-size: 2;
   }
 
-  .docs-prose pre code {
+  .docs-prose > pre code {
     font-family: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, monospace;
   }
 
@@ -169,7 +182,7 @@
     color: var(--ink-muted);
   }
 
-  .docs-prose hr {
+  .docs-prose > hr {
     border: 0;
     border-top: 1px solid var(--line);
   }

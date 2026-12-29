@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiInputOtp from '~/components/ui/UiInputOtp.vue'
 
 const code = shallowRef('')
 const completed = shallowRef('')

@@ -229,7 +229,7 @@ async function deleteSelected(clear: () => void) {
       </template>
     </UiPageHeader>
 
-    <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_16rem]">
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_16rem]">
       <UiInput v-model="search" type="search" placeholder="Пошук за назвою чи адресою…" aria-label="Пошук сторінок" clearable size="sm">
         <template #leading>
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -241,69 +241,66 @@ async function deleteSelected(clear: () => void) {
       <UiMultiSelect v-model="filters" :options="statusOptions" placeholder="Статуси" size="sm" aria-label="Статуси" />
     </div>
 
-    <div class="overflow-clip rounded-card border border-line">
-      <UiTable
-        v-model:sort="sort"
-        v-model:selected="selected"
-        :headers="headers"
-        :items="visibleRows"
-        key-row="id"
-        selectable
-        server-sort
-        mobile-cards
-        row-clickable
-        @row-click="openEdit"
-      >
-        <template #selection-actions="{ clear }">
-          <UiButton size="sm" variant="soft" @click="publishSelected(clear)">Опублікувати</UiButton>
-          <UiButton size="sm" variant="danger" @click="deleteSelected(clear)">Видалити</UiButton>
-        </template>
+    <UiTable
+      v-model:sort="sort"
+      v-model:selected="selected"
+      :headers="headers"
+      :items="visibleRows"
+      key-row="id"
+      selectable
+      server-sort
+      mobile-cards
+      row-clickable
+      aria-label="Сторінки сайту"
+      @row-click="openEdit"
+    >
+      <template #selection-actions="{ clear }">
+        <UiButton size="sm" variant="soft" @click="publishSelected(clear)">Опублікувати</UiButton>
+        <UiButton size="sm" variant="danger" @click="deleteSelected(clear)">Видалити</UiButton>
+      </template>
 
-        <template #cell-title="{ item }">
-          <div class="min-w-0">
-            <p class="truncate font-medium text-ink">{{ item.title }}</p>
-            <p class="truncate text-xs text-muted">{{ item.slug }} · {{ formatDate(item.updated as string) }}</p>
-          </div>
-        </template>
+      <template #cell-title="{ item }">
+        <div class="min-w-0">
+          <p class="truncate font-medium text-ink">{{ item.title }}</p>
+          <p class="truncate text-xs text-muted">{{ item.slug }} · {{ formatDate(item.updated as string) }}</p>
+        </div>
+      </template>
 
-        <template #cell-author="{ item }">
-          <span class="flex min-w-0 items-center gap-2">
-            <UiAvatar :name="item.author as string" :size="24" :tone="item.author === 'Ви' ? 'neutral' : 'primary'" />
-            <span class="truncate">{{ item.author }}</span>
-          </span>
-        </template>
+      <template #cell-author="{ item }">
+        <span class="flex min-w-0 items-center gap-2">
+          <UiAvatar :name="item.author as string" :size="24" :tone="item.author === 'Ви' ? 'neutral' : 'primary'" />
+          <span class="truncate">{{ item.author }}</span>
+        </span>
+      </template>
 
-        <template #cell-views="{ item }">
-          {{ (item.views as number).toLocaleString('uk-UA') }}
-        </template>
+      <template #cell-views="{ item }">
+        {{ (item.views as number).toLocaleString('uk-UA') }}
+      </template>
 
-        <template #cell-status="{ item }">
-          <UiChip :tone="STATUS[item.status as Status].tone" dot>{{ STATUS[item.status as Status].label }}</UiChip>
-        </template>
+      <template #cell-status="{ item }">
+        <UiChip :tone="STATUS[item.status as Status].tone" dot>{{ STATUS[item.status as Status].label }}</UiChip>
+      </template>
 
-        <template #empty>
-          <UiEmptyState title="Нічого не знайшлося" description="Жодна сторінка не відповідає пошуку й фільтрам." compact>
-            <template #icon>
-              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-            </template>
-            <UiButton v-if="hasFilters" size="sm" variant="outline" @click="resetFilters">Скинути фільтри</UiButton>
-          </UiEmptyState>
-        </template>
-      </UiTable>
+      <template #empty>
+        <UiEmptyState title="Нічого не знайшлося" description="Жодна сторінка не відповідає пошуку й фільтрам." compact>
+          <template #icon>
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+          </template>
+          <UiButton v-if="hasFilters" size="sm" variant="outline" @click="resetFilters">Скинути фільтри</UiButton>
+        </UiEmptyState>
+      </template>
+    </UiTable>
 
-      <div class="border-t border-line px-3 py-3 sm:px-4">
-        <UiPagination
-          v-model:page="page"
-          v-model:page-size="pageSize"
-          :total-pages="totalPages"
-          :total-items="sortedRows.length"
-          :page-size-options="[5, 10]"
-        />
-      </div>
-    </div>
+    <UiPagination
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :total-pages="totalPages"
+      :total-items="sortedRows.length"
+      :page-size-options="[5, 10]"
+    />
 
     <UiDrawer v-model="drawerOpen" :title="editingId == null ? 'Нова сторінка' : 'Редагування сторінки'" size="sm">
       <form id="showcase-page-form" class="space-y-4" novalidate @submit.prevent="savePage">
@@ -318,13 +315,13 @@ async function deleteSelected(clear: () => void) {
           autoresize
           :rows="3"
         />
-        <div class="flex items-center justify-between gap-4 rounded-card border border-line bg-subtle px-3.5 py-3">
-          <div>
-            <p class="text-sm font-medium text-ink">Показувати в меню</p>
-            <p class="text-xs text-muted">Посилання з'явиться в шапці сайту</p>
-          </div>
+        <label class="flex items-center justify-between gap-4 rounded-card border border-line bg-subtle px-3.5 py-3">
+          <span>
+            <span class="block text-sm font-medium text-ink">Показувати в меню</span>
+            <span class="block text-xs text-muted">Посилання з'явиться в шапці сайту</span>
+          </span>
           <UiSwitch v-model="draft.inMenu" label="Показувати в меню" />
-        </div>
+        </label>
       </form>
       <template #footer>
         <UiButton variant="ghost" @click="drawerOpen = false">Скасувати</UiButton>

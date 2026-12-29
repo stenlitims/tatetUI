@@ -5,7 +5,7 @@ component: UiAccordion
 emitDescriptions:
   update:modelValue: Набір відкритих секцій змінився. Використовуйте через `v-model`.
   open: Секцію відкрито.
-  close: Секцію закрито.
+  close: Секцію закрито — кліком по ній або тому, що в режимі `single` відкрили іншу.
 status: stable
 order: 34
 ---

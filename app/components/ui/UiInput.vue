@@ -29,7 +29,7 @@ const props = withDefaults(
      */
     type?: 'text' | 'email' | 'password' | 'search' | 'tel' | 'url' | 'number'
     /** Висота поля. На мобільному кожен розмір вищий за десктопний. */
-    size?: FieldSize
+    size?: 'sm' | 'md' | 'lg'
     disabled?: boolean
     readonly?: boolean
     required?: boolean
@@ -173,9 +173,15 @@ const inputClasses = computed(() =>
     disabled: props.disabled,
     padLeft: slots.leading ? 'pl-9' : undefined,
     padRight: TRAILING_PAD[Math.min(trailingCount.value, 3)] || undefined,
-    // Кут, яким поле торкається префікса/суфікса, стає прямим — інакше між
-    // ними світився б зазор заокруглення.
-    extra: [props.prefix ? 'rounded-l-none' : '', props.suffix ? 'rounded-r-none' : ''].join(' '),
+    extra: [
+      // Кут, яким поле торкається префікса/суфікса, стає прямим — інакше між
+      // ними світився б зазор заокруглення.
+      props.prefix ? 'rounded-l-none' : '',
+      props.suffix ? 'rounded-r-none' : '',
+      // Chrome і Safari малюють у type="search" власний хрестик — поруч із
+      // нашим їх було два.
+      props.clearable ? '[&::-webkit-search-cancel-button]:hidden' : '',
+    ].join(' '),
   }),
 )
 
@@ -205,6 +211,21 @@ function clear() {
   emit('clear')
   // Фокус назад у поле: користувач очистив, щоб набрати заново.
   inputEl.value?.focus()
+}
+
+/*
+ * «1.0» і «1» — одне число, тож після кожної клавіші Vue писав у числове поле
+ * коротший запис: крапка й нулі зникали з-під курсора, і набрати 1.05 було
+ * неможливо. Поки число те саме, у полі лишається набране.
+ *
+ * Функція, а не computed: відповідь залежить від DOM, за яким Vue не стежить.
+ */
+function fieldValue() {
+  if (props.type === 'number') {
+    const typed = inputEl.value?.value
+    if (typed && Number(typed) === props.modelValue) return typed
+  }
+  return props.modelValue ?? ''
 }
 
 function onInput(event: Event) {
@@ -251,7 +272,7 @@ defineExpose({
         <input
           :id="inputId"
           ref="inputEl"
-          :value="modelValue ?? ''"
+          :value="fieldValue()"
           :type="nativeType"
           :name="name"
           :placeholder="placeholder"
@@ -277,9 +298,9 @@ defineExpose({
           class="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 pr-1.5 text-muted"
         >
           <Transition
-            enter-active-class="transition duration-150 ease-out"
+            enter-active-class="transition duration-(--duration-base) ease-out"
             enter-from-class="scale-75 opacity-0"
-            leave-active-class="transition duration-100 ease-in"
+            leave-active-class="transition duration-(--duration-fast) ease-in"
             leave-to-class="scale-75 opacity-0"
           >
             <button

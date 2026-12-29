@@ -79,6 +79,12 @@ const describedBy = computed(() => {
  */
 const labelledBy = computed(() => (props.label || slots.default ? labelTextId : undefined))
 
+/*
+ * Підказка й помилка — під текстом мітки, а не під квадратиком: 1.875rem — це
+ * його ширина разом із проміжком. Без мітки (рядок таблиці) вирівнювати ні з чим.
+ */
+const messageIndent = computed(() => (labelledBy.value || props.description ? 'pl-[1.875rem]' : ''))
+
 function syncIndeterminate() {
   if (inputEl.value) inputEl.value.indeterminate = props.indeterminate
 }
@@ -90,9 +96,22 @@ function onChange(event: Event) {
   const value = (event.target as HTMLInputElement).checked
   emit('update:modelValue', value)
   emit('change', value)
+  /*
+   * Клік уже змінив сам <input>: перемкнув checked і зняв indeterminate.
+   * Якщо батько відповів тим самим значенням (відмовив, або «обрати всі»
+   * лишилося частковим), Vue не бачить різниці й DOM не чіпає — квадратик
+   * показував би не те, що лежить у моделі.
+   */
+  void nextTick(() => {
+    if (inputEl.value) inputEl.value.checked = props.modelValue
+    syncIndeterminate()
+  })
 }
 
-defineExpose({ focus: () => inputEl.value?.focus() })
+defineExpose({
+  /** Ставить фокус на прапорець. */
+  focus: () => inputEl.value?.focus(),
+})
 </script>
 
 <template>
@@ -123,7 +142,7 @@ defineExpose({ focus: () => inputEl.value?.focus() })
           :aria-invalid="!!error || undefined"
           :aria-labelledby="labelledBy"
           :aria-describedby="describedBy"
-          class="peer h-5 w-5 appearance-none rounded-[0.3rem] border border-line bg-input transition-[border-color,background-color,box-shadow] not-disabled:hover:border-line-strong checked:border-accent-solid checked:bg-accent-solid checked:not-disabled:hover:border-accent-solid focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset"
+          class="peer h-5 w-5 appearance-none rounded-[0.3rem] border border-line-control bg-input transition-[border-color,background-color,box-shadow] not-disabled:hover:border-accent checked:border-accent-solid checked:bg-accent-solid checked:not-disabled:hover:border-accent-solid indeterminate:border-accent-solid indeterminate:bg-accent-solid indeterminate:not-disabled:hover:border-accent-solid focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset"
           v-bind="fieldAttrs.control"
           @change="onChange"
         />
@@ -138,9 +157,11 @@ defineExpose({ focus: () => inputEl.value?.focus() })
         >
           <path d="M20 6 9 17l-5-5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
+        <!-- Заливка однакова для «вибрано» й «частково»: батько з
+             modelValue=true і indeterminate давав синю риску на синьому. -->
         <span
           v-else-if="indeterminate"
-          class="pointer-events-none absolute h-0.5 w-2.5 rounded-full bg-accent"
+          class="pointer-events-none absolute h-0.5 w-2.5 rounded-full bg-accent-contrast"
           aria-hidden="true"
         />
       </span>
@@ -154,7 +175,7 @@ defineExpose({ focus: () => inputEl.value?.focus() })
         </span>
       </span>
     </label>
-    <p v-if="error" :id="errorId" :class="errorTextClass" role="alert">{{ error }}</p>
-    <p v-else-if="hint" :id="hintId" :class="helperTextClass">{{ hint }}</p>
+    <p v-if="error" :id="errorId" :class="[errorTextClass, messageIndent]" role="alert">{{ error }}</p>
+    <p v-else-if="hint" :id="hintId" :class="[helperTextClass, messageIndent]">{{ hint }}</p>
   </div>
 </template>

@@ -13,8 +13,11 @@ import {
   watch,
 } from 'vue'
 import { useLazyTeleport } from '~/composables/useLazyTeleport'
+import { useListHighlight } from '~/composables/useListHighlight'
 import UiDrawer from './UiDrawer.vue'
+import { isCaretKey, isImeKey } from '~/utils/listSearch'
 import { dropdownPanelStyle, listenViewportChanges, observePanelSize } from '~/utils/overlayPosition'
+import { createPointerMoved } from '~/utils/pointerMoved'
 import {
   revealSheetItem,
   sheetEmptyClass,
@@ -35,11 +38,10 @@ import {
   fieldClass,
   helperTextClass,
   itemClass,
-  itemHighlighted,
   itemSelected,
   labelClass,
+  requiredProxyClass,
   splitFieldAttrs,
-  type FieldSize,
 } from '~/utils/uiFieldStyles'
 
 // class/style — на обгортку, решта атрибутів — на поле-комбобокс.
@@ -74,7 +76,7 @@ const props = withDefaults(
     label?: string
     placeholder?: string
     /** Висота поля. На мобільному кожен розмір вищий за десктопний. */
-    size?: FieldSize
+    size?: 'sm' | 'md' | 'lg'
     disabled?: boolean
     required?: boolean
     /** Керований стан завантаження — панель показує «Завантаження…». */
@@ -141,9 +143,9 @@ const query = ref('')
 // Користувач править текст і ще не обрав: поки так, синхронізація з
 // modelValue не має права переписати його запит.
 const isTyping = ref(false)
-const highlightedIndex = ref(-1)
 // Teleport — з першим відкриттям, без повторного рендеру після монтування.
-const teleportReady = useLazyTeleport(() => isOpen.value)
+const teleportReady = useLazyTeleport(() => isOpen.value, close)
+const pointerMoved = createPointerMoved()
 
 /*
  * Sheet-режим (вузький екран). Поле в ньому — кнопка без клавіатури, запит
@@ -153,20 +155,17 @@ const teleportReady = useLazyTeleport(() => isOpen.value)
 const narrowScreen = shallowRef(false)
 const sheetMode = computed(() => props.mobileSheet && narrowScreen.value)
 const sheetQuery = ref('')
-const sheetTitle = ref('')
+// Заголовок sheet'а, а у випадайці — назва списку для скрінрідера.
+const listTitle = ref('')
 const sheetKeyboard = ref(false)
-// Останній запит, відданий споживачу: на відкритті порожнього sheet'а
-// його треба скинути, інакше список лишився б відфільтрованим старим
-// запитом, якого в полі пошуку вже не видно.
+// Останній запит, відданий споживачу: на новому відкритті його треба скинути,
+// інакше список лишився б відфільтрованим старим запитом, якого вже не видно.
 let lastSearch = ''
 
 // Запит закороткий — список не показуємо зовсім, навіть «нічого не знайдено».
 const sheetQueryTooShort = computed(() => sheetQuery.value.length < props.minChars)
 
 const hasError = computed(() => !!props.error)
-const hasValue = computed(
-  () => props.modelValue !== null && props.modelValue !== undefined && props.modelValue !== '',
-)
 
 const describedBy = computed(() => {
   if (hasError.value) return errorId
@@ -175,34 +174,50 @@ const describedBy = computed(() => {
 })
 
 /*
- * Останній відомий пункт для поточного значення.
+ * Пункти, що вже були обрані.
  *
  * `options` тут — результати ПОТОЧНОГО пошуку, а не довідник. Поки назва
  * бралася лише з них, новий пошук без обраного пункту (набрав «Льв», коли
  * обрано «Київ») стирав поле на Esc, Tab чи кліку поза ним: значення
- * лишалося 'kyiv', а поле показувало плейсхолдер і ховало хрестик.
+ * лишалося 'kyiv', а поле показувало плейсхолдер і ховало хрестик. Не лише
+ * останній: якщо батько не прийняв нового вибору, потрібна назва попереднього.
  */
-const rememberedOption = shallowRef<ComboboxOption | null>(null)
-
-const selectedOption = computed<ComboboxOption | null>(() => {
-  if (!hasValue.value) return null
-  return (
-    props.options.find((option) => option.value === props.modelValue) ??
-    (rememberedOption.value?.value === props.modelValue ? rememberedOption.value : null)
-  )
+const remembered = new Map<string | number, ComboboxOption>()
+const selectedOption = computed(() => {
+  const value = props.modelValue
+  if (value === null || value === undefined) return null
+  return props.options.find((option) => option.value === value) ?? remembered.get(value) ?? null
 })
-
 watch(
   selectedOption,
   (option) => {
-    if (option) rememberedOption.value = option
+    if (option) remembered.set(option.value, option)
   },
   { immediate: true },
 )
 
+// Порожній рядок — вибір лише тоді, коли такий пункт справді є («Усі міста»).
+const hasValue = computed(() => !!selectedOption.value || (props.modelValue ?? '') !== '')
+const showClear = computed(() => props.clearable && hasValue.value && !props.disabled)
+
 const selectedText = computed(
   () => selectedOption.value?.label ?? (hasValue.value ? (props.selectedLabel ?? '') : ''),
 )
+
+// Рядки на екрані. Випадайка на час завантаження їх ховає, а sheet лишає
+// попередні: на весь екран список блимав би з кожною літерою.
+const visibleOptions = computed(() => {
+  const hidden = sheetMode.value ? sheetQueryTooShort.value : props.loading
+  return hidden ? [] : props.options
+})
+
+const {
+  active: activeValue,
+  index: highlightedIndex,
+  edge,
+  next: nextIndex,
+  highlight,
+} = useListHighlight(() => (isOpen.value ? visibleOptions.value : []))
 
 /* ---------------------------------------------------------------- */
 /*  Позиціонування телепортованої панелі — як в UiSelect            */
@@ -245,19 +260,29 @@ watch(dropdownEl, (panel) => {
 /*  Відкриття / закриття                                            */
 /* ---------------------------------------------------------------- */
 
+/*
+ * Чи є що показати у випадайці. Назва обраного в полі — не запит: доки людина
+ * не набрала minChars літер, шукати нема чого. А «Нічого не знайдено» до
+ * першого пошуку — неправда: ще ніхто не шукав.
+ */
+function hasResults() {
+  if ((isTyping.value ? query.value.length : 0) < props.minChars) return false
+  return isTyping.value || !!lastSearch || props.loading || !!props.options.length
+}
+
 async function open(fromKeyboard = false) {
-  if (props.disabled || isOpen.value) return
+  // :disabled — ще й поле всередині <fieldset disabled>, props якого про це не знають.
+  if (props.disabled || isOpen.value || inputEl.value?.matches(':disabled')) return
+  // Sheet відкриваємо завжди: поле для запиту — у ньому.
+  if (!sheetMode.value && !hasResults()) return
   isOpen.value = true
-  const selectedIndex = props.options.findIndex((option) => option.value === props.modelValue)
-  highlightedIndex.value =
-    selectedIndex >= 0 && !props.options[selectedIndex]?.disabled
-      ? selectedIndex
-      : firstEnabledIndex(props.options)
+  listTitle.value = sheetTitleFor(inputEl.value, props.label, attrs['aria-label'], undefined)
+  // Набір уже почався — підсвічено перший знайдений, інакше обраний пункт.
+  activeValue.value = isTyping.value ? null : (props.modelValue ?? null)
+  if (lastSearch && props.minChars === 0 && !isTyping.value) emitSearch('')
   if (sheetMode.value) {
     sheetQuery.value = ''
     sheetKeyboard.value = fromKeyboard
-    sheetTitle.value = sheetTitleFor(inputEl.value, props.label, attrs['aria-label'], undefined)
-    if (lastSearch && props.minChars === 0) emitSearch('')
     await nextTick()
     revealSheetItem(optionEls.value[highlightedIndex.value], 'center')
     return
@@ -275,7 +300,6 @@ async function open(fromKeyboard = false) {
 function hidePanel() {
   if (!isOpen.value) return
   isOpen.value = false
-  highlightedIndex.value = -1
   detachReposition()
 }
 
@@ -289,6 +313,10 @@ function close() {
 
 // Поворот екрана чи ресайз із відкритою панеллю — закриваємо (див. UiSelect).
 watch(sheetMode, () => close())
+// Форму заблокували на час збереження — список над вимкненим полем зайвий.
+watch(() => props.disabled, (disabled) => {
+  if (disabled) close()
+})
 
 function emitSearch(value: string) {
   lastSearch = value
@@ -307,21 +335,12 @@ watch(
   { immediate: true },
 )
 
-watch(
-  () => props.options,
-  (options) => {
-    if (!isOpen.value) return
-    const current = options[highlightedIndex.value]
-    if (current && !current.disabled) return
-    highlightedIndex.value = firstEnabledIndex(options)
-  },
-  { deep: true },
-)
-
 function selectOption(option: ComboboxOption) {
-  if (option.disabled) return
+  // Закритий список ще згасає в DOM: другий клік подвійного натискання
+  // обирав би пункт удруге.
+  if (option.disabled || !isOpen.value) return
   // ДО emit: споживач нерідко чистить options одразу після вибору.
-  rememberedOption.value = option
+  remembered.set(option.value, option)
   emit('update:modelValue', option.value)
   const fromSheet = sheetMode.value
   close()
@@ -331,16 +350,20 @@ function selectOption(option: ComboboxOption) {
 
 function clear() {
   emit('update:modelValue', null)
-  rememberedOption.value = null
   isTyping.value = false
   query.value = ''
+  activeValue.value = null
+  if (props.minChars > 0) hidePanel()
+  else if (isOpen.value && lastSearch) emitSearch('')
   inputEl.value?.focus()
+  // Батько міг не прийняти скидання — тоді в полі знову назва, а не порожньо.
+  void nextTick(syncQueryToSelection)
 }
 
 function onInput(event: Event) {
   query.value = (event.target as HTMLInputElement).value
   isTyping.value = true
-  highlightedIndex.value = firstEnabledIndex(props.options)
+  activeValue.value = null
   /*
    * Запит коротший за minChars лише ХОВАЄ панель. Поки тут стояв close(),
    * він ще й повертав текст до назви обраного — і перша ж літера після
@@ -356,7 +379,7 @@ function onInput(event: Event) {
 
 function onSheetInput(event: Event) {
   sheetQuery.value = (event.target as HTMLInputElement).value
-  highlightedIndex.value = firstEnabledIndex(props.options)
+  activeValue.value = null
   if (!sheetQueryTooShort.value) emitSearch(sheetQuery.value)
 }
 
@@ -364,21 +387,43 @@ function onSheetInput(event: Event) {
  * Клік у поле лише відкриває панель. Перемикач тут закривав відкриту
  * панель на кліку, яким користувач лише переставляв каретку, — разом із
  * набраним запитом. Мишею закривають шевроном або кліком поза полем.
+ *
+ * Миша відкриває на натисканні, дотик — на click (див. UiSelect). `press` —
+ * що вже зробило натискання, щоб click, який іде слідом, не повторив того
+ * самого.
  */
-function onFieldPointerDown() {
-  // Sheet відкривається на click (див. UiSelect): інакше фон з'являвся під
-  // пальцем ще до того, як дотик завершився.
-  if (sheetMode.value) return
-  if (!isOpen.value) void open()
+let press: 'opened' | 'handled' | null = null
+
+function onFieldPointerDown(event: PointerEvent) {
+  press = null
+  if (sheetMode.value || event.pointerType === 'touch' || event.button !== 0) return
+  const wasOpen = isOpen.value
+  const hadFocus = document.activeElement === inputEl.value
+  if (!wasOpen) void open()
+  // Панель могла й не відкритися (minChars). Тоді назву виділяє лише перший
+  // клік, а другим людина ставить каретку.
+  press = (isOpen.value && !wasOpen) || !hadFocus ? 'opened' : 'handled'
 }
 
 function onFieldClick() {
-  if (sheetMode.value) void open()
+  const pressed = press
+  press = null
+  if (sheetMode.value) return void open()
+  if (pressed === 'handled') return
+  if (!pressed) {
+    if (isOpen.value) return
+    void open()
+    if (!isOpen.value) return
+  }
+  // Назву обраного виділено: перша ж літера її замінить, а не допишеться до
+  // неї. Виділення, яке людина зробила сама, не чіпаємо.
+  const el = inputEl.value
+  if (el && el.selectionStart === el.selectionEnd) el.select()
 }
 
 // mousedown.prevent у шаблоні: фокус лишається в полі, а не падає на <body>.
-function onChevronMouseDown() {
-  if (props.disabled) return
+function onChevronMouseDown(event: MouseEvent) {
+  if (props.disabled || event.button !== 0) return
   if (isOpen.value) return close()
   inputEl.value?.focus()
   void open()
@@ -394,29 +439,22 @@ function scrollHighlightedIntoView() {
   else el?.scrollIntoView({ block: 'nearest' })
 }
 
-function moveHighlight(step: 1 | -1) {
-  const list = props.options
-  if (!list.length) return
-  let next = highlightedIndex.value
-  for (let i = 0; i < list.length; i++) {
-    next = (next + step + list.length) % list.length
-    if (!list[next]?.disabled) break
-  }
-  highlightedIndex.value = next
+/** Підсвітити рядок з клавіатури — він мусить бути видимим. */
+function highlightRow(index: number) {
+  highlight(index)
+  sheetKeyboard.value = true
   void nextTick(scrollHighlightedIntoView)
 }
 
-function firstEnabledIndex(list: ComboboxOption[], fromEnd = false) {
-  if (fromEnd) {
-    for (let index = list.length - 1; index >= 0; index--) {
-      if (!list[index]?.disabled) return index
-    }
-    return -1
-  }
-  return list.findIndex((option) => !option.disabled)
+function selectHighlighted() {
+  const option = visibleOptions.value[highlightedIndex.value]
+  // Під час завантаження рядки в sheet'і — з попереднього запиту: Enter
+  // обрав би не те, що людина щойно набрала.
+  if (option && !props.loading) selectOption(option)
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (isImeKey(event) || isCaretKey(event)) return
   // У sheet-режимі поле — кнопка: стрілки, Enter і пробіл відкривають sheet.
   if (sheetMode.value) {
     if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
@@ -427,38 +465,26 @@ function onKeydown(event: KeyboardEvent) {
   }
   switch (event.key) {
     case 'ArrowDown':
-      event.preventDefault()
-      if (!isOpen.value) return void open()
-      return moveHighlight(1)
     case 'ArrowUp':
       event.preventDefault()
       if (!isOpen.value) return void open()
-      return moveHighlight(-1)
-    case 'Enter': {
+      return highlightRow(nextIndex(event.key === 'ArrowDown' ? 1 : -1))
+    case 'Enter':
       if (!isOpen.value) return
       event.preventDefault()
-      const option = props.options[highlightedIndex.value]
-      if (option) selectOption(option)
-      return
-    }
+      return selectHighlighted()
     case 'Escape':
       // Панель могла сховатися через minChars, а недописаний текст лишився:
       // Escape скасовує і його.
       if (!isOpen.value && !isTyping.value) return
       // stopPropagation: той самий Escape не закриє модалку навколо.
       event.stopPropagation()
-      close()
-      return
+      return close()
     case 'Home':
-      if (!isOpen.value) return
-      event.preventDefault()
-      highlightedIndex.value = firstEnabledIndex(props.options)
-      return void nextTick(scrollHighlightedIntoView)
     case 'End':
       if (!isOpen.value) return
       event.preventDefault()
-      highlightedIndex.value = firstEnabledIndex(props.options, true)
-      return void nextTick(scrollHighlightedIntoView)
+      return highlightRow(edge(event.key === 'End'))
     case 'Tab':
       close()
   }
@@ -469,17 +495,18 @@ function onKeydown(event: KeyboardEvent) {
  * aria-activedescendant. Escape лишаємо стеку оверлеїв UiDrawer.
  */
 function onSheetKeydown(event: KeyboardEvent) {
+  if (isImeKey(event) || isCaretKey(event)) return
   switch (event.key) {
     case 'ArrowDown':
     case 'ArrowUp':
       event.preventDefault()
-      sheetKeyboard.value = true
-      return moveHighlight(event.key === 'ArrowDown' ? 1 : -1)
-    case 'Enter': {
+      return highlightRow(nextIndex(event.key === 'ArrowDown' ? 1 : -1))
+    case 'Enter':
       event.preventDefault()
-      const option = props.options[highlightedIndex.value]
-      if (option && !props.loading && !sheetQueryTooShort.value) selectOption(option)
-    }
+      // «Пошук» на екранній клавіатурі лише ховає її: підсвіченого рядка на
+      // дотику не видно, і Enter обирав би навмання.
+      if (!sheetKeyboard.value) return (event.target as HTMLInputElement).blur()
+      selectHighlighted()
   }
 }
 
@@ -509,11 +536,11 @@ onBeforeUpdate(() => {
 
 let stopSheetWatch: (() => void) | null = null
 
-// Клік повз список — лише поки він відкритий: закриті поля форми не
-// перехоплюють кожен дотик до сторінки.
-watch(isOpen, (open) => {
+// Клік повз поле — лише поки список відкритий або запит недописаний: закриті
+// поля форми не перехоплюють кожен дотик до сторінки.
+watch(() => isOpen.value || isTyping.value, (active) => {
   if (typeof document === 'undefined') return
-  if (open) document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  if (active) document.addEventListener('pointerdown', onDocumentPointerDown, true)
   else document.removeEventListener('pointerdown', onDocumentPointerDown, true)
 })
 
@@ -550,14 +577,14 @@ defineExpose({
         :id="inputId"
         ref="inputEl"
         :value="query"
-        :uiText(placeholder)="uiText(placeholder)"
+        :placeholder="uiText(placeholder)"
         :disabled="disabled"
-        :required="required"
+        :aria-required="required || undefined"
         :readonly="sheetMode"
         :class="fieldClass(size, {
           error: hasError,
           disabled,
-          padRight: clearable && hasValue ? 'pr-14' : 'pr-9',
+          padRight: showClear ? 'pr-14' : 'pr-9',
           extra: 'cursor-default',
         })"
         role="combobox"
@@ -565,7 +592,7 @@ defineExpose({
         :aria-haspopup="sheetMode ? 'dialog' : undefined"
         :aria-expanded="isOpen"
         :aria-controls="listboxId"
-        :aria-activedescendant="isOpen && !sheetMode && highlightedIndex >= 0 ? optionId(highlightedIndex) : undefined"
+        :aria-activedescendant="!sheetMode && highlightedIndex >= 0 ? optionId(highlightedIndex) : undefined"
         :aria-invalid="hasError || undefined"
         :aria-describedby="describedBy"
         autocomplete="off"
@@ -577,7 +604,7 @@ defineExpose({
       />
 
       <button
-        v-if="clearable && hasValue && !disabled"
+        v-if="showClear"
         type="button"
         :class="['absolute top-1/2 right-8 -translate-y-1/2', clearButtonClass]"
         @click="clear"
@@ -612,25 +639,45 @@ defineExpose({
           <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
       </span>
+
+      <!-- Нативна перевірка `required` — див. requiredProxyClass: у самому
+           полі недописаний запит проходив її без жодного вибору. -->
+      <input
+        v-if="required && !disabled && (modelValue ?? '') === ''"
+        :class="requiredProxyClass"
+        tabindex="-1"
+        aria-hidden="true"
+        required
+        value=""
+        @focus="inputEl?.focus()"
+      />
     </div>
 
     <Teleport to="body" :disabled="!teleportReady">
       <Transition v-bind="dropdownTransitionProps">
+        <!-- mousedown.prevent — на всій панелі, а не на пункті: вимкнений подій
+             не ловить, і клік по ньому забирав фокус із поля. -->
         <div
           v-if="isOpen && !sheetMode"
           ref="dropdownEl"
           :class="dropdownPanelClass"
           :style="panelStyle"
+          @mousedown.prevent
         >
-          <ul :id="listboxId" role="listbox" class="py-1">
+          <ul
+            :id="listboxId"
+            role="listbox"
+            :aria-label="listTitle || uiText(placeholder)"
+            class="py-1"
+          >
             <li v-if="loading" role="option" aria-disabled="true" :class="dropdownEmptyClass">
               {{ uiText("Завантаження…") }}
             </li>
-            <li v-else-if="!options.length" role="option" aria-disabled="true" :class="dropdownEmptyClass">
+            <li v-else-if="!visibleOptions.length" role="option" aria-disabled="true" :class="dropdownEmptyClass">
               {{ uiText("Нічого не знайдено") }}
             </li>
             <li
-              v-for="(option, index) in loading ? [] : options"
+              v-for="(option, index) in visibleOptions"
               :id="optionId(index)"
               :key="option.value"
               :ref="(el) => (optionEls[index] = el as HTMLElement)"
@@ -638,13 +685,12 @@ defineExpose({
               :aria-selected="option.value === modelValue"
               :aria-disabled="option.disabled || undefined"
               :class="[
-                itemClass(size),
-                index === highlightedIndex ? itemHighlighted : '',
+                itemClass(size, index === highlightedIndex),
                 option.value === modelValue ? itemSelected : '',
                 option.disabled ? 'pointer-events-none opacity-50' : '',
               ]"
               @click="selectOption(option)"
-              @mouseenter="!option.disabled && (highlightedIndex = index)"
+              @pointermove="pointerMoved($event) && !option.disabled && (activeValue = option.value)"
             >
               <slot
                 name="option"
@@ -682,7 +728,7 @@ defineExpose({
       :model-value="isOpen"
       position="bottom"
       size="xl"
-      :title="sheetTitle"
+      :title="listTitle"
       initial-focus="[data-sheet-search]"
       close-on-backdrop
       no-padding
@@ -708,8 +754,8 @@ defineExpose({
             aria-autocomplete="list"
             :aria-controls="listboxId"
             :aria-activedescendant="highlightedIndex >= 0 ? optionId(highlightedIndex) : undefined"
-            :aria-label="sheetTitle || uiText(placeholder)"
-            :uiText(placeholder)="uiText(placeholder)"
+            :aria-label="listTitle || uiText(placeholder)"
+            :placeholder="uiText(placeholder)"
             enterkeyhint="search"
             autocomplete="off"
             :class="sheetSearchInputClass"
@@ -724,7 +770,7 @@ defineExpose({
         </div>
       </div>
 
-      <ul :id="listboxId" role="listbox" :aria-label="sheetTitle || undefined" :class="sheetListClass">
+      <ul :id="listboxId" role="listbox" :aria-label="listTitle || uiText(placeholder)" :class="sheetListClass">
         <template v-if="!sheetQueryTooShort">
           <li v-if="loading && !options.length" role="option" aria-disabled="true" :class="sheetEmptyClass">
             {{ uiText("Завантаження…") }}
@@ -738,7 +784,7 @@ defineExpose({
             {{ uiText("Нічого не знайдено") }}
           </li>
           <li
-            v-for="(option, index) in options"
+            v-for="(option, index) in visibleOptions"
             :id="optionId(index)"
             :key="option.value"
             :ref="(el) => (optionEls[index] = el as HTMLElement)"
@@ -779,7 +825,7 @@ defineExpose({
       </ul>
     </UiDrawer>
 
-    <input v-if="name" type="hidden" :name="name" :value="modelValue ?? ''" />
+    <input v-if="name" type="hidden" :name="name" :value="modelValue ?? ''" :disabled="disabled" />
 
     <p v-if="error" :id="errorId" :class="errorTextClass" role="alert">{{ error }}</p>
     <p v-else-if="hint" :id="hintId" :class="helperTextClass">{{ hint }}</p>

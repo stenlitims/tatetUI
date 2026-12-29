@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, useAttrs, useId, watch } from 'vue'
+import { uiText } from '~/composables/useUiText'
+import { computed, nextTick, onBeforeUnmount, ref, useAttrs, useId, watch } from 'vue'
 import { errorTextClass, helperTextClass, labelClass, splitFieldAttrs } from '~/utils/uiFieldStyles'
 
 // class/style — на обгортку, решта атрибутів — на єдине справжнє поле вводу.
@@ -72,7 +73,12 @@ const safeLength = computed(() => Math.max(1, Math.floor(props.length)))
  * код із SMS.
  */
 const focused = ref(false)
-const activeIndex = computed(() => Math.min(sanitize(props.modelValue).length, safeLength.value - 1))
+/** Каретка справжнього поля. Стрілками її можна відвести назад, і кільце йде за нею. */
+const caret = ref<number | null>(null)
+const activeIndex = computed(() => {
+  const end = sanitize(props.modelValue).length
+  return Math.min(caret.value ?? end, end, safeLength.value - 1)
+})
 
 function sanitize(value: string) {
   const normalized = props.type === 'numeric'
@@ -86,20 +92,109 @@ const cells = computed(() => {
   return Array.from({ length: safeLength.value }, (_, index) => value[index] || '')
 })
 
+// Зайва цифра в повному полі нічого не міняє — а `complete` ішов знову, і
+// форма вдруге надсилала той самий код на перевірку.
+function update(value: string) {
+  if (value === sanitize(props.modelValue)) return
+  emit('update:modelValue', value)
+  if (value.length === safeLength.value) emit('complete', value)
+}
+
 function onInput(event: Event) {
   const input = event.target as HTMLInputElement
   const value = sanitize(input.value)
-  input.value = value
-  emit('update:modelValue', value)
-  if (value.length === safeLength.value) emit('complete', value)
+  if (input.value !== value) input.value = value
+  // Не чекаємо на selectionchange: до нього кільце ще кадр стояло б на
+  // щойно заповненій комірці.
+  trackCaret()
+  update(value)
+  // Батько не прийняв символ: комірки показують модель, а в невидимому полі
+  // він лишився б — і потрапив би в наступний код.
+  void nextTick(() => {
+    const kept = sanitize(props.modelValue)
+    if (input.value !== kept) input.value = kept
+  })
+}
+
+/*
+ * Цифра посеред коду замінює ту, на якій стоїть кільце. Рідне поле вставляло б
+ * її перед нею: решта зсувалася, а остання мовчки зникала.
+ */
+function onKeydown(event: KeyboardEvent) {
+  const input = event.target as HTMLInputElement
+  const start = input.selectionStart
+  if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey || !sanitize(event.key)) return
+  if (start === null || start !== input.selectionEnd || start >= input.value.length) return
+  input.setSelectionRange(start, start + 1)
+}
+
+/*
+ * Повний код зі вставки замінює старий цілком. Нативна вставка дописувала
+ * його в кінець, зайве відрізалося — і людина, вставивши новий код, далі
+ * бачила старий.
+ */
+function onPaste(event: ClipboardEvent) {
+  const code = sanitize(event.clipboardData?.getData('text') ?? '')
+  const full = sanitize(props.modelValue).length === safeLength.value
+  if (!code || (code.length < safeLength.value && !full)) return
+  event.preventDefault()
+  update(code)
+}
+
+/*
+ * Каретка — там, де кільце, тобто за останньою цифрою. Поле невидиме, і дотик
+ * до першої комірки ставив каретку перед нею: наступна цифра вклинювалася в
+ * початок коду. Виділення не чіпаємо — ним код замінюють.
+ */
+function moveCaretToEnd() {
+  const input = inputEl.value
+  if (input && input.selectionStart === input.selectionEnd) {
+    input.setSelectionRange(input.value.length, input.value.length)
+  }
+}
+
+function trackCaret() {
+  caret.value = inputEl.value?.selectionStart ?? null
+}
+
+function onFocus() {
+  focused.value = true
+  moveCaretToEnd()
+  trackCaret()
+  document.addEventListener('selectionchange', trackCaret)
+}
+
+function onBlur() {
+  focused.value = false
+  document.removeEventListener('selectionchange', trackCaret)
+}
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') document.removeEventListener('selectionchange', trackCaret)
+})
+
+function onCellsClick() {
+  inputEl.value?.focus()
+  moveCaretToEnd()
+  trackCaret()
 }
 
 watch([() => props.modelValue, safeLength, () => props.type], () => {
   const value = sanitize(props.modelValue)
   if (value !== props.modelValue) emit('update:modelValue', value)
 })
+// Код підставили ззовні: каретка вже в іншому місці, а selectionchange про
+// зміну value каже не кожен браузер.
+watch(() => props.modelValue, () => {
+  if (focused.value) trackCaret()
+}, { flush: 'post' })
 
-defineExpose({ focus: () => inputEl.value?.focus(), select: () => inputEl.value?.select() })
+defineExpose({
+  /** Ставить фокус на поле, каретку — за останню цифру. */
+  focus: () => inputEl.value?.focus(),
+  /** Виділяє весь код: наступна цифра почне його спочатку. */
+  select: () => inputEl.value?.select(),
+})
 </script>
 
 <template>
@@ -117,7 +212,7 @@ defineExpose({ focus: () => inputEl.value?.focus(), select: () => inputEl.value?
       class="relative inline-grid max-w-full grid-cols-[repeat(var(--ui-otp-cells),minmax(0,3rem))] gap-1.5 rounded-control sm:gap-2 md:grid-cols-[repeat(var(--ui-otp-cells),2.5rem)]"
       :class="{ 'cursor-not-allowed opacity-50': disabled }"
       :style="{ '--ui-otp-cells': cells.length }"
-      @click="inputEl?.focus()"
+      @click="onCellsClick"
     >
       <!-- text-[16px]: поле невидиме, але iOS дивиться на його font-size — з
            успадкованими 15px сторінка зумувала на фокусі. v-bind останнім:
@@ -134,12 +229,14 @@ defineExpose({ focus: () => inputEl.value?.focus(), select: () => inputEl.value?
         :required="required"
         :aria-invalid="error ? 'true' : undefined"
         :aria-describedby="errorId || hintId"
-        :aria-label="label ? undefined : `Одноразовий код із ${safeLength} символів`"
+        :aria-label="label ? undefined : uiText('Одноразовий код із {length} символів', { length: safeLength })"
         class="absolute inset-0 z-10 h-full w-full cursor-text text-[16px] opacity-0 disabled:cursor-not-allowed"
         v-bind="fieldAttrs.control"
         @input="onInput"
-        @focus="focused = true"
-        @blur="focused = false"
+        @keydown="onKeydown"
+        @paste="onPaste"
+        @focus="onFocus"
+        @blur="onBlur"
       >
       <span
         v-for="(cell, index) in cells"
@@ -147,12 +244,16 @@ defineExpose({ focus: () => inputEl.value?.focus(), select: () => inputEl.value?
         aria-hidden="true"
         class="flex h-12 min-w-0 items-center justify-center rounded-control border bg-input text-lg font-semibold text-ink transition-[border-color,box-shadow] md:h-10"
         :class="[
-          error ? 'border-danger' : 'border-line',
+          // Кільце — це тінь, а примусові кольори її стирають. Загальне
+          // правило фокуса тут не діє: справжнє поле прозоре.
+          focused && index === activeIndex ? 'forced-colors:[outline:2px_solid_Highlight]' : '',
           focused && index === activeIndex
             ? error
               ? 'border-danger ring-[3px] ring-danger/30'
               : 'border-accent-solid ring-[3px] ring-ring/30'
-            : '',
+            : error
+              ? 'border-danger'
+              : 'border-line',
         ]"
       >
         {{ cell ? (mask ? '•' : cell) : '' }}
@@ -160,7 +261,7 @@ defineExpose({ focus: () => inputEl.value?.focus(), select: () => inputEl.value?
              чекає на ввід. Блимає лише тим, хто не просив прибрати рух. -->
         <span
           v-if="focused && index === activeIndex && !cell"
-          class="ui-otp-caret h-5 w-px bg-ink md:h-4"
+          class="ui-otp-caret h-5 w-px bg-ink forced-colors:bg-[CanvasText] md:h-4"
         />
       </span>
     </div>

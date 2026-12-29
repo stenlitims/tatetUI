@@ -30,7 +30,14 @@ const sort = ref<TableSort | null>({ by: 'views', dir: 'desc' })
 
 <template>
   <div class="w-full">
-    <UiTable v-model:sort="sort" :headers="headers" :items="items" mobile-cards row-clickable>
+    <UiTable
+      v-model:sort="sort"
+      :headers="headers"
+      :items="items"
+      mobile-cards
+      row-clickable
+      aria-label="Сторінки сайту"
+    >
       <template #cell-views="{ item }">
         {{ (item.views as number).toLocaleString('uk') }}
       </template>

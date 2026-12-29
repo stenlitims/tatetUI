@@ -1,20 +1,33 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import UiKbd from '~/components/ui/UiKbd.vue'
 import UiModal from '~/components/ui/UiModal.vue'
-import { useDocsSearch, type SearchHit } from '~/composables/useDocsSearch'
+import { useDocsSearch } from '~/composables/useDocsSearch'
+import type { SearchHit } from '~/utils/docsSearchIndex'
+import { createPointerMoved } from '~/utils/pointerMoved'
+import { fieldClass, itemHighlighted, touchTargetClass } from '~/utils/uiFieldStyles'
 
 const router = useRouter()
 const { isOpen, isReady, error, open, retry, close, search } = useDocsSearch()
+const MIN_LENGTH = 2
 
 const query = ref('')
 const activeIndex = ref(0)
+const pointerMoved = createPointerMoved()
 const inputEl = ref<HTMLInputElement | null>(null)
 const listEl = ref<HTMLElement | null>(null)
 
 const listboxId = useId()
 const optionId = (index: number) => `${listboxId}-option-${index}`
 
+const isLongEnough = computed(() => query.value.trim().length >= MIN_LENGTH)
 const hits = computed<SearchHit[]>(() => (isReady.value ? search(query.value) : []))
+/*
+ * Індекс вантажиться після відкриття, і набирати починають раніше. Поки
+ * цього стану не було, діалог у цей час казав «Нічого не знайдено» — тобто
+ * брехав саме тим, у кого повільний зв'язок.
+ */
+const isLoading = computed(() => !isReady.value && !error.value)
 
 /*
  * Оголошення кількості знайденого. Візуально список видно, але для
@@ -23,7 +36,8 @@ const hits = computed<SearchHit[]>(() => (isReady.value ? search(query.value) : 
  */
 const resultsAnnouncement = computed(() => {
   if (error.value) return error.value
-  if (query.value.length < 2) return ''
+  if (!isLongEnough.value) return ''
+  if (isLoading.value) return 'Пошук завантажується'
   if (!hits.value.length) return 'Нічого не знайдено'
   return `Знайдено результатів: ${hits.value.length}`
 })
@@ -59,6 +73,7 @@ function go(hit: SearchHit) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     activeIndex.value = (activeIndex.value + 1) % Math.max(hits.value.length, 1)
@@ -111,9 +126,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
 
 <template>
   <div>
+    <!-- Назва окремо від підпису: на телефоні слово «Пошук» сховане, і без
+         aria-label кнопка звучала б просто як «кнопка». -->
     <button
       type="button"
-      class="relative flex h-9 items-center gap-2 rounded-control border border-line px-2.5 text-sm text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:h-12 pointer-coarse:after:w-12 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']"
+      aria-label="Пошук по документації"
+      class="relative flex h-9 items-center gap-2 rounded-control border border-line px-2.5 text-sm text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      :class="touchTargetClass"
       @click="open()"
     >
       <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -121,11 +140,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
         <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
       </svg>
       <span class="hidden sm:inline">Пошук</span>
-      <kbd
-        class="hidden rounded border border-line px-1 font-mono text-[10px] text-muted sm:inline"
-      >
-        Ctrl K
-      </kbd>
+      <UiKbd :combo="['mod', 'K']" class="max-sm:hidden" />
     </button>
 
     <!--
@@ -147,17 +162,22 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
       @update:model-value="!$event && close()"
     >
       <template #header>
+        <!-- type="text", а не "search": власний хрестик браузера стояв би поруч
+             із хрестиком самого вікна. Вигляд — як у будь-якого поля бібліотеки. -->
         <input
           ref="inputEl"
           v-model="query"
-          type="search"
+          type="text"
           role="combobox"
           :aria-expanded="hits.length > 0"
-          :aria-controls="listboxId"
+          :aria-controls="hits.length ? listboxId : undefined"
           aria-autocomplete="list"
           :aria-activedescendant="hits.length ? optionId(activeIndex) : undefined"
+          enterkeyhint="go"
+          autocomplete="off"
+          spellcheck="false"
           placeholder="Пошук по документації…"
-          class="w-full bg-transparent text-base text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+          :class="fieldClass('md')"
           aria-label="Пошук по документації"
           @keydown="onKeydown"
         />
@@ -174,12 +194,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
             Спробувати ще раз
           </button>
         </div>
-        <p v-else-if="query.length < 2" class="px-3 py-6 text-center text-sm text-muted">
-          Введіть щонайменше дві літери.
+        <p v-else-if="!isLongEnough" class="px-3 py-6 text-center text-sm text-muted">
+          Введіть щонайменше дві літери: назву компонента або звичне слово.
         </p>
+        <p v-else-if="isLoading" class="px-3 py-6 text-center text-sm text-muted">Завантаження…</p>
         <p v-else-if="!hits.length" class="px-3 py-6 text-center text-sm text-muted">
           Нічого не знайдено.
         </p>
+        <!-- pointerMoved: список перебудовується й прокручується під нерухомим
+             курсором, і той забирав вибір у стрілок. -->
         <ul v-else :id="listboxId" role="listbox" aria-label="Результати пошуку" class="space-y-0.5">
           <li
             v-for="(hit, index) in hits"
@@ -189,12 +212,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
             :aria-selected="index === activeIndex"
             :data-active="index === activeIndex"
             class="cursor-pointer rounded-control px-3 py-2.5 transition-colors md:py-2"
-            :class="index === activeIndex ? 'bg-primary-50 text-accent' : 'hover:bg-hover'"
+            :class="index === activeIndex ? itemHighlighted : 'text-ink'"
             @click="go(hit)"
-            @mouseenter="activeIndex = index"
+            @pointermove="pointerMoved($event) && (activeIndex = index)"
           >
-            <span class="block text-sm font-medium">{{ hit.title }}</span>
-            <span v-if="hit.breadcrumb" class="block text-xs text-muted">{{ hit.breadcrumb }}</span>
+            <!-- Спершу сторінка: «Коли використовувати» є в кожного компонента. -->
+            <span class="block text-sm font-medium">
+              {{ hit.breadcrumb || hit.title }}
+              <span v-if="hit.breadcrumb" class="font-normal text-muted">› {{ hit.title }}</span>
+            </span>
             <span v-if="hit.snippet" class="mt-0.5 block truncate text-xs text-muted">
               {{ hit.snippet }}
             </span>

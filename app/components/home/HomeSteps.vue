@@ -33,7 +33,7 @@ const steps = [
         </h2>
       </div>
 
-      <ol class="mt-10 grid gap-4 md:grid-cols-3">
+      <ol class="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
         <!-- min-w-0: рядок імпорту в картці — truncate, але елемент сітки
              з типовим min-width: auto однаково розтягувався до повної довжини
              рядка, і головна на телефоні прокручувалася вбік на ~90px. -->

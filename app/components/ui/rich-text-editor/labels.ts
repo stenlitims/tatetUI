@@ -1,4 +1,5 @@
 import { computed, inject, provide, toValue, type ComputedRef, type InjectionKey, type MaybeRefOrGetter } from 'vue'
+import { uiText } from '~/composables/useUiText'
 
 /**
  * Усі підписи редактора.
@@ -8,6 +9,20 @@ import { computed, inject, provide, toValue, type ComputedRef, type InjectionKey
  * під-компонентів не можна, бо перекрити їх стало б неможливо.
  */
 export interface RteLabels {
+  /** Назва панелі інструментів і шторки на телефоні. */
+  formatting: string
+  more: string
+  undo: string
+  redo: string
+
+  blockStyle: string
+  paragraph: string
+  heading: string
+  lead: string
+  small: string
+  caption: string
+  muted: string
+
   bold: string
   italic: string
   underline: string
@@ -17,46 +32,60 @@ export interface RteLabels {
   subscript: string
   clearFormatting: string
 
-  paragraph: string
-  heading: string
-  headingLevel: string
-  style: string
-  styleDefault: string
-  lead: string
-  small: string
-  caption: string
-  muted: string
+  textColor: string
+  highlight: string
+  clearColor: string
+  colorMuted: string
+  colorAccent: string
+  colorSuccess: string
+  colorWarning: string
+  colorDanger: string
+  markerYellow: string
+  markerGreen: string
+  markerBlue: string
+  markerPink: string
+  markerOrange: string
 
   bulletList: string
   numberedList: string
-  blockquote: string
   codeBlock: string
   horizontalRule: string
 
+  blockquote: string
+  quoteQuote: string
+  quoteInfo: string
+  quoteSuccess: string
+  quoteWarning: string
+  quoteDanger: string
+  quoteShowIcon: string
+  quoteRemove: string
+
+  align: string
   alignLeft: string
   alignCenter: string
   alignRight: string
   alignJustify: string
 
-  textColor: string
-  highlight: string
-  clearColor: string
-
   link: string
-  unlink: string
   linkUrl: string
   linkNewTab: string
+  linkInvalid: string
+  unlink: string
 
   image: string
   imageUrl: string
+  imageAlt: string
+  imageAltHint: string
+  imageInvalid: string
   imageUpload: string
-  imageWidth: string
-  imageAlign: string
+  imageUploading: string
   imageUploadError: string
+  imageOnly: string
+  imageByUrlOnly: string
+  filesRejected: string
 
   table: string
   insertTable: string
-  deleteTable: string
   addRowBefore: string
   addRowAfter: string
   deleteRow: string
@@ -65,34 +94,29 @@ export interface RteLabels {
   deleteColumn: string
   toggleHeaderRow: string
   mergeOrSplit: string
+  deleteTable: string
 
-  quoteVariant: string
-  quoteQuote: string
-  quoteInfo: string
-  quoteSuccess: string
-  quoteWarning: string
-  quoteDanger: string
-  quoteShowIcon: string
-
-  editHtml: string
-  htmlSource: string
-  htmlPreview: string
-  invalidHtml: string
-
-  fullscreen: string
-  exitFullscreen: string
-  more: string
-  undo: string
-  redo: string
-
-  save: string
-  cancel: string
   insert: string
-  remove: string
+  save: string
+  back: string
+  close: string
 }
 
 /** Типово українською. Перекривати треба лише те, що змінюється. */
 export const RTE_LABELS_UK: RteLabels = {
+  formatting: 'Форматування',
+  more: 'Ще',
+  undo: 'Скасувати',
+  redo: 'Повторити',
+
+  blockStyle: 'Стиль абзацу',
+  paragraph: 'Абзац',
+  heading: 'Заголовок',
+  lead: 'Вступний',
+  small: 'Дрібний',
+  caption: 'Підпис',
+  muted: 'Приглушений',
+
   bold: 'Жирний',
   italic: 'Курсив',
   underline: 'Підкреслений',
@@ -102,46 +126,60 @@ export const RTE_LABELS_UK: RteLabels = {
   subscript: 'Нижній індекс',
   clearFormatting: 'Прибрати форматування',
 
-  paragraph: 'Абзац',
-  heading: 'Заголовок',
-  headingLevel: 'Рівень заголовка',
-  style: 'Стиль',
-  styleDefault: 'Звичайний',
-  lead: 'Вступний',
-  small: 'Дрібний',
-  caption: 'Підпис',
-  muted: 'Приглушений',
+  textColor: 'Колір тексту',
+  highlight: 'Маркер',
+  clearColor: 'Скинути колір',
+  colorMuted: 'Приглушений',
+  colorAccent: 'Акцентний',
+  colorSuccess: 'Успіх',
+  colorWarning: 'Попередження',
+  colorDanger: 'Небезпека',
+  markerYellow: 'Жовтий',
+  markerGreen: 'Зелений',
+  markerBlue: 'Блакитний',
+  markerPink: 'Рожевий',
+  markerOrange: 'Помаранчевий',
 
   bulletList: 'Маркований список',
   numberedList: 'Нумерований список',
-  blockquote: 'Цитата',
   codeBlock: 'Блок коду',
   horizontalRule: 'Роздільник',
 
+  blockquote: 'Цитата',
+  quoteQuote: 'Звичайна',
+  quoteInfo: 'Інформація',
+  quoteSuccess: 'Успіх',
+  quoteWarning: 'Попередження',
+  quoteDanger: 'Небезпека',
+  quoteShowIcon: 'Показувати іконку',
+  quoteRemove: 'Прибрати цитату',
+
+  align: 'Вирівнювання',
   alignLeft: 'По лівому краю',
   alignCenter: 'По центру',
   alignRight: 'По правому краю',
   alignJustify: 'По ширині',
 
-  textColor: 'Колір тексту',
-  highlight: 'Маркер',
-  clearColor: 'Скинути колір',
-
   link: 'Посилання',
-  unlink: 'Прибрати посилання',
   linkUrl: 'Адреса',
   linkNewTab: 'Відкривати в новій вкладці',
+  linkInvalid: 'Перевірте адресу. Підійдуть https://…, mailto:…, tel:…, /сторінка або #розділ',
+  unlink: 'Прибрати посилання',
 
   image: 'Зображення',
   imageUrl: 'Адреса зображення',
+  imageAlt: 'Опис зображення',
+  imageAltHint: 'Його почує той, хто зображення не бачить',
+  imageInvalid: 'Перевірте адресу. Підійдуть https://… або /файл',
   imageUpload: 'Завантажити файл',
-  imageWidth: 'Ширина',
-  imageAlign: 'Вирівнювання',
+  imageUploading: 'Завантаження зображення…',
   imageUploadError: 'Не вдалося завантажити зображення',
+  imageOnly: 'Сюди можна додати лише зображення',
+  imageByUrlOnly: 'Файл сюди не додати. Вставте зображення за адресою',
+  filesRejected: 'Файли сюди не додаються',
 
   table: 'Таблиця',
   insertTable: 'Вставити таблицю',
-  deleteTable: 'Видалити таблицю',
   addRowBefore: 'Рядок вище',
   addRowAfter: 'Рядок нижче',
   deleteRow: 'Видалити рядок',
@@ -150,41 +188,31 @@ export const RTE_LABELS_UK: RteLabels = {
   deleteColumn: 'Видалити колонку',
   toggleHeaderRow: 'Рядок заголовків',
   mergeOrSplit: "Об'єднати або розділити",
+  deleteTable: 'Видалити таблицю',
 
-  quoteVariant: 'Тип цитати',
-  quoteQuote: 'Звичайна',
-  quoteInfo: 'Інформація',
-  quoteSuccess: 'Успіх',
-  quoteWarning: 'Попередження',
-  quoteDanger: 'Небезпека',
-  quoteShowIcon: 'Показувати іконку',
-
-  editHtml: 'Редагувати HTML',
-  htmlSource: 'Код',
-  htmlPreview: 'Перегляд',
-  invalidHtml: 'HTML не розібрався — перевірте теги',
-
-  fullscreen: 'На весь екран',
-  exitFullscreen: 'Вийти з повного екрана',
-  more: 'Ще',
-  undo: 'Скасувати',
-  redo: 'Повторити',
-
-  save: 'Зберегти',
-  cancel: 'Скасувати',
   insert: 'Вставити',
-  remove: 'Прибрати',
+  save: 'Зберегти',
+  back: 'Назад',
+  close: 'Закрити',
 }
 
 const RTE_LABELS: InjectionKey<ComputedRef<RteLabels>> = Symbol('rte-labels')
 
+/*
+ * Спершу перекладач застосунку, а поверх — проп labels. Перекладач бачить
+ * лише текст, а «Скасувати» в застосунку буває і «відмінити останню дію», і
+ * «закрити без змін», тож розвести їх може лише проп.
+ */
+const translated = () =>
+  Object.fromEntries(Object.entries(RTE_LABELS_UK).map(([key, text]) => [key, uiText(text)])) as unknown as RteLabels
+
 /**
  * Викликається РІВНО в UiRichTextEditor.
  *
- * provide/inject, а не props: RteDropdown — чиста слот-обгортка, і через
- * неї довелося б прокидати проп, якого вона не читає. І не модульний
+ * provide/inject, а не props: між коренем і кнопкою є чисті слот-обгортки, і
+ * через них довелося б прокидати проп, якого вони не читають. І не модульний
  * singleton, як useToast: два редактори на сторінці з різними підписами
- * перезаписали б одне одного.
+ * перезаписали б один одного.
  *
  * computed, а не разовий spread: у проєкті з i18n зміна мови міняє об'єкт
  * у props, і підписи мають оновитись без перемонтування редактора —
@@ -193,7 +221,7 @@ const RTE_LABELS: InjectionKey<ComputedRef<RteLabels>> = Symbol('rte-labels')
 export function provideRteLabels(
   source: MaybeRefOrGetter<Partial<RteLabels> | undefined>,
 ): ComputedRef<RteLabels> {
-  const merged = computed<RteLabels>(() => ({ ...RTE_LABELS_UK, ...(toValue(source) ?? {}) }))
+  const merged = computed<RteLabels>(() => ({ ...translated(), ...(toValue(source) ?? {}) }))
   provide(RTE_LABELS, merged)
   return merged
 }
@@ -206,6 +234,6 @@ export function provideRteLabels(
 export function useRteLabels(): ComputedRef<RteLabels> {
   return inject(
     RTE_LABELS,
-    computed(() => RTE_LABELS_UK),
+    computed(translated),
   )
 }

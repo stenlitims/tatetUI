@@ -16,9 +16,9 @@ export interface ToastOptions {
   message: string
   type?: ToastType
   /**
-   * Скільки тримати на екрані, мс. `0` — не ховати автоматично. Без
-   * значення — за типом (3 с, попередження 5 с, помилка 6 с), а з
-   * `actions` — щонайменше 10 с.
+   * Скільки тримати на екрані, мс. `0` чи `Infinity` — не ховати
+   * автоматично. Без значення — за типом (3 с, попередження 5 с,
+   * помилка 6 с), а з `actions` — щонайменше 10 с.
    */
   duration?: number
   /**
@@ -75,6 +75,12 @@ const DEFAULT_DURATION: Record<ToastType, number> = {
  * тягнуться.
  */
 const ACTION_DURATION = 10_000
+
+/*
+ * Довшу за 2^31−1 мс затримку (і `Infinity`) setTimeout читає як нуль: тост,
+ * який просили не ховати, зникав одразу.
+ */
+const autoCloses = (duration: number) => duration > 0 && duration <= 2_147_483_647
 
 function defaultDuration(type: ToastType, actions?: ToastAction[], onClick?: () => void): number {
   const base = DEFAULT_DURATION[type]
@@ -187,7 +193,7 @@ export function useToast() {
       duration,
     })
 
-    if (duration > 0) startTimer(id, duration, () => dismiss(id))
+    if (autoCloses(duration)) startTimer(id, duration, () => dismiss(id))
     return id
   }
 
@@ -226,7 +232,7 @@ export function useToast() {
     // повним новим часом — інакше він зник би з-під курсора.
     const paused = timers.get(id)?.handle === null
     clearTimer(id)
-    if (duration <= 0) return
+    if (!autoCloses(duration)) return
     if (paused) timers.set(id, { handle: null, remaining: duration, startedAt: Date.now() })
     else startTimer(id, duration, () => dismiss(id))
   }
@@ -235,6 +241,10 @@ export function useToast() {
    * Тост на час проміса: `loading` без автозакриття, потім success або
    * error у тій самій картці. Повертає той самий проміс — його можна
    * await'ити далі, помилка дійде до викликача.
+   *
+   * Картку «Завантаження…» можна закрити, не чекаючи: успіх тоді не
+   * повідомляється, а помилка з'являється новим тостом — інакше про невдачу
+   * ніхто б не дізнався.
    */
   function promise<T>(
     task: Promise<T>,
@@ -248,11 +258,14 @@ export function useToast() {
           type: 'success',
           message: typeof messages.success === 'function' ? messages.success(value) : messages.success,
         }),
-      (reason: unknown) =>
-        update(id, {
-          type: 'error',
+      (reason: unknown) => {
+        const result = {
+          type: 'error' as const,
           message: typeof messages.error === 'function' ? messages.error(reason) : messages.error,
-        }),
+        }
+        if (toasts.value.some((item) => item.id === id)) update(id, result)
+        else show({ ...options, ...result })
+      },
     )
     return task
   }

@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, useAttrs, useId } from 'vue'
+import { computed, ref, useAttrs, useId } from 'vue'
 import {
   errorTextClass,
   fieldClass,
   helperTextClass,
   labelClass,
   splitFieldAttrs,
-  type FieldSize,
 } from '~/utils/uiFieldStyles'
 
 // class/style — на обгортку, решта (step, aria-label, data-*) — на нативне поле.
@@ -19,7 +18,10 @@ defineOptions({ inheritAttrs: false })
  */
 const props = withDefaults(
   defineProps<{
-    /** Значення у форматі нативного поля: `YYYY-MM-DD` (для datetime — RFC). */
+    /**
+     * Значення у форматі нативного поля: `YYYY-MM-DD`, для `datetime-local` —
+     * `YYYY-MM-DDTHH:mm` без поясу, для `time` — `HH:mm`.
+     */
     modelValue?: string | null
     /** Рід поля. */
     type?: 'date' | 'datetime-local' | 'time'
@@ -27,7 +29,7 @@ const props = withDefaults(
     label?: string
     placeholder?: string
     /** Висота поля. На мобільному кожен розмір вищий за десктопний. */
-    size?: FieldSize
+    size?: 'sm' | 'md' | 'lg'
     disabled?: boolean
     readonly?: boolean
     required?: boolean
@@ -67,6 +69,7 @@ const emit = defineEmits<{
 
 defineSlots<Record<string, never>>()
 
+const inputEl = ref<HTMLInputElement | null>(null)
 const attrs = useAttrs()
 const fieldAttrs = computed(() => splitFieldAttrs(attrs))
 
@@ -83,6 +86,11 @@ const describedBy = computed(() => {
   if (props.hint) return hintId
   return undefined
 })
+
+defineExpose({
+  /** Ставить фокус на поле. */
+  focus: () => inputEl.value?.focus(),
+})
 </script>
 
 <template>
@@ -95,6 +103,7 @@ const describedBy = computed(() => {
     <!-- v-bind останнім: атрибут споживача перемагає, як у звичайному fallthrough. -->
     <input
       :id="inputId"
+      ref="inputEl"
       :type="type"
       :value="modelValue ?? ''"
       :name="name"

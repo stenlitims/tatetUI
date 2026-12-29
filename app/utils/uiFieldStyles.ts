@@ -47,9 +47,19 @@ export const fieldTextSizes: Record<FieldSize, string> = {
  * відповідати на курсор ще до кліку.
  */
 const fieldBase =
-  'w-full rounded-control border border-line bg-input text-ink placeholder:text-muted transition-[border-color,box-shadow,background-color] ' +
-  'not-disabled:hover:border-line-strong ' +
-  'focus:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30 focus-visible:border-accent-solid focus-visible:hover:border-accent-solid'
+  'w-full rounded-control border bg-input text-ink placeholder:text-muted transition-[border-color,box-shadow,background-color] ' +
+  'focus:outline-none focus-visible:ring-[3px]'
+
+/*
+ * Кольори межі й кільця — гілками, а не допискою поверх базових. Поки
+ * `border-danger` додавався до `border-line`, поле з помилкою лишалося
+ * СІРИМ, а у фокусі — синім: у згенерованому CSS `border-line` стоїть нижче
+ * за `border-danger`. Клас на елементі був, і тести його бачили.
+ */
+const fieldIdle =
+  'border-line not-disabled:hover:border-line-strong ' +
+  'focus-visible:ring-ring/30 focus-visible:border-accent-solid focus-visible:hover:border-accent-solid'
+const fieldError = 'border-danger focus-visible:ring-danger/30'
 
 /*
  * Мобільні розміри ДОВЖЕ, а не вище: 45px (h-12 за кореня 15px) — це
@@ -93,8 +103,6 @@ const fieldPadRight: Record<FieldSize, string> = {
 }
 
 const fieldDisabled = 'opacity-50 cursor-not-allowed'
-const fieldError =
-  'border-danger not-disabled:hover:border-danger focus-visible:ring-danger/30 focus-visible:border-danger focus-visible:hover:border-danger'
 
 /*
  * Складене поле — обгортка, всередині якої живе справжній <input> (мітки,
@@ -117,6 +125,16 @@ export const labelClass = 'block text-sm font-medium text-ink mb-1'
 export const errorTextClass = 'mt-1 text-sm text-danger'
 export const helperTextClass = 'mt-1 text-sm text-muted'
 
+/*
+ * Невидимий проксі-інпут, що несе нативну перевірку `required` складених
+ * полів (UiSelect, UiCombobox, UiMultiSelect, UiTagInput, UiDateRangePicker).
+ * Саме поле для неї не годиться: кнопку, `readonly` і `type="hidden"` браузер
+ * не перевіряє, а поле з пошуком проходило перевірку недописаним запитом.
+ * Лежить уздовж нижнього краю `relative`-обгортки: там браузер і покаже свою
+ * підказку.
+ */
+export const requiredProxyClass = 'pointer-events-none absolute inset-x-0 bottom-0 h-px w-full opacity-0'
+
 /* ------------------------------------------------------------------ */
 /*  Панель випадайки                                                  */
 /*                                                                    */
@@ -136,7 +154,7 @@ export const helperTextClass = 'mt-1 text-sm text-muted'
  * прокручував сторінку під ним — поле від'їжджало, а панель їхала слідом.
  */
 export const dropdownPanelClass =
-  'fixed z-[1100] max-h-80 overflow-y-auto overscroll-contain scrollbar-thin rounded-control origin-top ' +
+  'fixed z-[1100] max-h-80 overflow-y-auto overscroll-contain scrollbar-thin rounded-card origin-top ' +
   'border border-line bg-dropdown shadow-overlay'
 
 export const dropdownEmptyClass = 'px-3 py-2 text-center text-sm text-muted'
@@ -185,12 +203,20 @@ export const clearButtonClass =
  * десктопну щільність.
  */
 const itemSizes: Record<FieldSize, string> = {
-  sm: `px-2.5 py-3 md:px-2 md:py-1.5 ${fieldTextSizes.sm}`,
-  md: `px-3 py-3 md:py-2 ${fieldTextSizes.md}`,
-  lg: `px-3 py-3 md:py-2.5 ${fieldTextSizes.lg}`,
+  sm: `px-2 py-3 md:px-1.5 md:py-1.5 ${fieldTextSizes.sm}`,
+  md: `px-2.5 py-3 md:px-2 md:py-2 ${fieldTextSizes.md}`,
+  lg: `px-3 py-3 md:px-2.5 md:py-2.5 ${fieldTextSizes.lg}`,
 }
 
-export const itemBase = 'cursor-pointer transition-colors text-ink'
+/*
+ * Пункт — заокруглений рядок з відступом від країв панелі, а не смуга від
+ * краю до краю. Радіуси концентричні й без окремих чисел: панель має
+ * radius-card (0.75rem), відступ 0.25rem — і пункту лишається рівно
+ * radius-control (0.5rem). Раніше так виглядали тільки UiSplitButton і
+ * UiContextMenu, а селекти й UiMenu були «квадратні»: дві мови в одному
+ * застосунку.
+ */
+export const itemBase = 'mx-1 cursor-pointer rounded-control transition-colors'
 
 /*
  * Пункт меню — UiMenu, UiContextMenu, UiSplitButton і пункти, які
@@ -200,12 +226,23 @@ export const itemBase = 'cursor-pointer transition-colors text-ink'
  * на одному елементі сперечалися б порядком у згенерованому CSS.
  */
 export const menuItemClass =
-  'flex w-full items-center gap-2 px-3 py-3 text-left text-base transition-colors ' +
+  'flex w-full items-center gap-2 rounded-control px-2.5 py-3 text-left text-base transition-colors ' +
   'hover:bg-hover active:bg-hover focus:outline-none focus-visible:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ' +
   'disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ' +
   'md:py-2 md:text-sm'
 export const itemHover = 'hover:bg-hover'
-export const itemHighlighted = 'bg-primary-50 text-accent'
+/*
+ * Активний пункт — однаковий під стрілками й під курсором. Фокус лишається в
+ * полі (aria-activedescendant), тож фокус-кільця пункт не дістане, а тло в
+ * режимі примусових кольорів система стирає: без контуру вибір стрілками там
+ * сліпий.
+ *
+ * Передавайте його через itemClass(size, true), а не дописуйте поруч: два
+ * кольори тексту на одному пункті сперечаються порядком у CSS, і підсвічений
+ * рядок лишався звичайного кольору.
+ */
+export const itemHighlighted =
+  'bg-primary-50 text-accent forced-colors:[outline:2px_solid_Highlight] forced-colors:[outline-offset:-2px]'
 export const itemSelected = 'font-medium'
 
 /* ------------------------------------------------------------------ */
@@ -226,10 +263,10 @@ const iconSizes: Record<FieldSize, string> = {
 /* ------------------------------------------------------------------ */
 
 export const dropdownTransitionProps = {
-  enterActiveClass: 'transition duration-150 ease-out',
+  enterActiveClass: 'transition duration-(--duration-base) ease-out',
   enterFromClass: 'scale-[0.97] -translate-y-1 opacity-0',
   enterToClass: 'scale-100 translate-y-0 opacity-100',
-  leaveActiveClass: 'transition duration-100 ease-in',
+  leaveActiveClass: 'transition duration-(--duration-fast) ease-in',
   leaveFromClass: 'scale-100 translate-y-0 opacity-100',
   leaveToClass: 'scale-[0.97] -translate-y-1 opacity-0',
 }
@@ -259,11 +296,11 @@ export function fieldClass(
 ): string {
   const classes = [
     fieldBase,
+    opts?.error ? fieldError : fieldIdle,
     fieldSizes[size],
     opts?.padLeft || fieldPadLeft[size],
     opts?.padRight || fieldPadRight[size],
   ]
-  if (opts?.error) classes.push(fieldError)
   if (opts?.disabled) classes.push(fieldDisabled)
   if (opts?.extra) classes.push(opts.extra)
   return classes.join(' ')
@@ -287,18 +324,22 @@ export function fieldShellClass(opts?: { error?: boolean; disabled?: boolean }):
  *
  * Читається всередині computed: proxy `useAttrs()` відстежує звертання, тож
  * нові атрибути від батька перераховують розподіл.
+ *
+ * `min-w-0` на корені: у сітці й flex елемент типово не вужчий за свій вміст,
+ * а обрізаний рядок вибраних значень для браузера має повну ширину. Фільтр із
+ * трьома статусами виходив за край картки на телефоні замість трьох крапок.
  */
 export function splitFieldAttrs(attrs: Record<string, unknown>): {
   root: Record<string, unknown>
   control: Record<string, unknown>
 } {
   const { class: rootClass, style: rootStyle, ...control } = attrs
-  return { root: { class: rootClass, style: rootStyle }, control }
+  return { root: { class: ['min-w-0', rootClass], style: rootStyle }, control }
 }
 
-/** Класи пункту списку у випадайці. */
-export function itemClass(size: FieldSize): string {
-  return `${itemBase} ${itemSizes[size]} ${itemHover}`
+/** Класи пункту списку у випадайці. `highlighted` — пункт під стрілками чи курсором. */
+export function itemClass(size: FieldSize, highlighted = false): string {
+  return `${itemBase} ${itemSizes[size]} ${highlighted ? itemHighlighted : `text-ink ${itemHover}`}`
 }
 
 /** Клас розміру іконки. */

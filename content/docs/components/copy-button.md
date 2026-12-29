@@ -4,7 +4,6 @@ description: Кнопка «копіювати в буфер» зі станом
 component: UiCopyButton
 dependsOn:
   - app/composables/useUiText.ts
-  - app/utils/uiFieldStyles.ts
 emitDescriptions:
   copied: Копіювання вдалося; в payload — скопійований текст.
   failed: Копіювання не вдалося обома шляхами.
@@ -59,4 +58,6 @@ order: 32
 
 navigator.clipboard недоступний на http і кидає NotAllowedError поза
 фокусом документа, тому другим кроком іде резервне копіювання через
-прихований textarea — той самий патерн, що в ComponentPreview.
+прихований textarea — той самий патерн, що в ComponentPreview. Фокус при
+цьому повертається на кнопку: разом із видаленим textarea він падав у
+`<body>`, і Tab починав сторінку спочатку.

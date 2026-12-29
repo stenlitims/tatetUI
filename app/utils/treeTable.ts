@@ -8,7 +8,7 @@
  * тоді, коли до нього доскролили.
  */
 
-import { selectionState, subtractKeys, unionKeys, type SelectionKey } from './tableSelection'
+import { selectionState, unionKeys, type SelectionKey } from './tableSelection'
 
 /* ---------------------------------------------------------------- */
 /*  Плоский зріз дерева                                             */
@@ -323,21 +323,6 @@ export function branchKeys(
 ): SelectionKey[] {
   const keys = [id, ...(index.descendants.get(id) ?? [])]
   return canSelect ? keys.filter(canSelect) : keys
-}
-
-/**
- * Перемикання гілки. Нових примітивів не додає — це `unionKeys` /
- * `subtractKeys` над ключами піддерева.
- */
-export function cascadeSelect(
-  current: SelectionKey[],
-  index: TreeKeyIndex,
-  id: SelectionKey,
-  next: boolean,
-  canSelect?: (id: SelectionKey) => boolean,
-): SelectionKey[] {
-  const keys = branchKeys(index, id, canSelect)
-  return next ? unionKeys(current, keys) : subtractKeys(current, keys)
 }
 
 /**

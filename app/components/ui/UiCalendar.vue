@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, uiText } from '~/composables/useUiText'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import {
   addDays,
@@ -11,6 +12,8 @@ import {
   isoWeekNumber,
   startOfDay,
   startOfMonth,
+  toDateKey,
+  validDate,
 } from '~/utils/calendar'
 
 const props = withDefaults(
@@ -46,9 +49,9 @@ const props = withDefaults(
     showWeekNumbers?: boolean
     /** Показувати числа сусідніх місяців. Приховані лишаються порожніми комірками. */
     showOutsideDays?: boolean
-    /** Доступна назва сітки, коли поруч немає видимого заголовка. */
+    /** Доступна назва календаря. Назву кожної сітки дає її місяць. */
     ariaLabel?: string
-    /** Локаль назв місяців і днів тижня. */
+    /** Локаль назв місяців і днів тижня. Типово — мова з `setUiLocale()`, а без неї `uk-UA`. */
     locale?: string
     disabled?: boolean
     /**
@@ -62,7 +65,6 @@ const props = withDefaults(
     months: 1,
     weekStartsOn: 1,
     showOutsideDays: true,
-    locale: 'uk-UA',
     ariaLabel: 'Календар',
   },
 )
@@ -73,7 +75,11 @@ const emit = defineEmits<{
 }>()
 
 defineSlots<{
-  /** Власний рендер дня. Стан приходить готовим — рахувати його вдруге не треба. */
+  /**
+   * Вміст дня всередині його кнопки: число, крапка події, ціна. Вибір,
+   * клавіатуру й назву дня для скрінрідера лишає собі календар. Стан
+   * приходить готовим — рахувати його вдруге не треба.
+   */
   day?: (props: {
     date: Date
     selected: boolean
@@ -93,19 +99,22 @@ defineSlots<{
 const baseId = useId()
 const gridEl = ref<HTMLElement | null>(null)
 
-const todayDate = computed(() => startOfDay(props.today ?? new Date()))
+const todayDate = computed(() => startOfDay(validDate(props.today) ?? new Date()))
+const minDate = computed(() => validDate(props.min))
+const maxDate = computed(() => validDate(props.max))
 
 /* ------------------------------------------------------------------ */
 /*  Модель                                                            */
 /* ------------------------------------------------------------------ */
 
-const selectedSingle = computed(() =>
-  props.mode === 'single' && props.modelValue instanceof Date ? props.modelValue : null,
-)
+const selectedSingle = computed(() => (props.mode === 'single' ? validDate(props.modelValue) : null))
 
-const selectedRange = computed<[Date, Date] | null>(() =>
-  props.mode === 'range' && Array.isArray(props.modelValue) ? props.modelValue : null,
-)
+const selectedRange = computed<[Date, Date] | null>(() => {
+  if (props.mode !== 'range' || !Array.isArray(props.modelValue)) return null
+  const start = validDate(props.modelValue[0])
+  const end = validDate(props.modelValue[1])
+  return start && end ? [start, end] : null
+})
 
 /** Перший клік у режимі діапазону. Назовні не виходить. */
 const pendingStart = ref<Date | null>(null)
@@ -117,10 +126,14 @@ const hovered = ref<Date | null>(null)
 /* ------------------------------------------------------------------ */
 
 function initialMonth(): Date {
-  if (props.month) return startOfMonth(props.month)
-  if (selectedSingle.value) return startOfMonth(selectedSingle.value)
-  if (selectedRange.value) return startOfMonth(selectedRange.value[0])
-  return startOfMonth(todayDate.value)
+  return startOfMonth(
+    validDate(props.month) ??
+      selectedSingle.value ??
+      selectedRange.value?.[0] ??
+      // Сьогодні може бути поза межами: з `min` через місяць календар
+      // відкривався на сітці без жодного доступного дня.
+      clampDate(todayDate.value, minDate.value, maxDate.value),
+  )
 }
 
 const viewMonth = ref(initialMonth())
@@ -139,7 +152,7 @@ function initialFocus(): Date {
     if (candidate && isInView(candidate)) return startOfDay(candidate)
   }
   const first = startOfMonth(viewMonth.value)
-  const clamped = clampDate(first, props.min, props.max)
+  const clamped = clampDate(first, minDate.value, maxDate.value)
   return isInView(clamped) ? clamped : first
 }
 
@@ -158,42 +171,79 @@ function keepFocusInView() {
   focusedDate.value = new Date(first.getFullYear(), first.getMonth(), Math.min(focusedDate.value.getDate(), lastDay))
 }
 
-watch(() => props.month, (value) => {
-  if (!value) return
-  viewMonth.value = startOfMonth(value)
-  keepFocusInView()
-})
-
 function setMonth(next: Date) {
   viewMonth.value = startOfMonth(next)
   emit('update:month', viewMonth.value)
   keepFocusInView()
 }
 
+const selectionKey = computed(() =>
+  (selectedRange.value ?? (selectedSingle.value ? [selectedSingle.value] : [])).map(toDateKey).join('/'),
+)
+/** Вибір, який щойно віддав сам календар. */
+let pickedKey: string | null = null
+
+/*
+ * Вибір змінили ззовні — пресетом, «Очистити», іншим полем. Тоді перший клік
+ * незавершеного діапазону вже нічого не означає (після «Очистити» наступний
+ * клік давав період від забутої дати), а показувати треба місяць нової дати.
+ * На власний вибір показ не реагує: інакше клік по кінцю періоду перегортав би
+ * сітку назад до початку.
+ *
+ * Порівнюємо самі дати, а не об'єкти: `:month="new Date(…)"` у шаблоні — новий
+ * об'єкт на кожному рендері батька, і він скасовував гортання.
+ */
+watch([() => validDate(props.month)?.getTime(), selectionKey], ([month, selection], [previousMonth, previousSelection]) => {
+  const monthGiven = month !== undefined && month !== previousMonth
+  if (monthGiven) {
+    viewMonth.value = startOfMonth(new Date(month))
+    keepFocusInView()
+  }
+  if (selection === previousSelection) return
+  const own = selection === pickedKey
+  pickedKey = null
+  if (own) return
+  pendingStart.value = null
+  const target = selectedSingle.value ?? selectedRange.value?.[0]
+  if (!target || monthGiven) return
+  focusedDate.value = startOfDay(target)
+  if (!isInView(target)) setMonth(target)
+})
+
 /* ------------------------------------------------------------------ */
 /*  Сітка                                                             */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Стан кожного дня рахується раз на перемальовування. Поки його питав кожен
+ * атрибут клітинки окремо, один рух миші викликав `disabledDate` споживача
+ * понад тисячу разів — а в ньому зазвичай пошук по списку зайнятих дат.
+ */
 const grids = computed(() =>
   Array.from({ length: props.months }, (_, offset) => {
     const month = addMonths(viewMonth.value, offset)
-    return { month, days: buildMonthGrid(month, props.weekStartsOn) }
+    const days = buildMonthGrid(month, props.weekStartsOn)
+    return {
+      month,
+      weeks: Array.from({ length: 6 }, (_, week) =>
+        days.slice(week * 7, week * 7 + 7).map((date) => dayState(date, month))),
+    }
   }),
 )
 
 const monthFormatter = computed(() =>
-  new Intl.DateTimeFormat(props.locale, { month: 'long', year: 'numeric' }),
+  new Intl.DateTimeFormat(props.locale || uiLocale(), { month: 'long', year: 'numeric' }),
 )
 const dayLabelFormatter = computed(() =>
-  new Intl.DateTimeFormat(props.locale, { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' }),
+  new Intl.DateTimeFormat(props.locale || uiLocale(), { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' }),
 )
 
 const weekdays = computed(() => {
   // Беремо перший тиждень будь-якої сітки — він уже починається з
   // потрібного дня, тож окремої таблиці назв не треба.
   const week = buildMonthGrid(viewMonth.value, props.weekStartsOn).slice(0, 7)
-  const short = new Intl.DateTimeFormat(props.locale, { weekday: 'short' })
-  const long = new Intl.DateTimeFormat(props.locale, { weekday: 'long' })
+  const short = new Intl.DateTimeFormat(props.locale || uiLocale(), { weekday: 'short' })
+  const long = new Intl.DateTimeFormat(props.locale || uiLocale(), { weekday: 'long' })
   return week.map((date) => ({ short: short.format(date), long: long.format(date) }))
 })
 
@@ -203,8 +253,8 @@ function isOutside(date: Date, month: Date) {
 
 function isDisabled(date: Date) {
   if (props.disabled) return true
-  if (props.min && compareDay(date, props.min) < 0) return true
-  if (props.max && compareDay(date, props.max) > 0) return true
+  if (minDate.value && compareDay(date, minDate.value) < 0) return true
+  if (maxDate.value && compareDay(date, maxDate.value) > 0) return true
   return props.disabledDate?.(date) ?? false
 }
 
@@ -294,20 +344,27 @@ function dayClass(state: ReturnType<typeof dayState>) {
     return `${base} cursor-pointer rounded-control bg-accent-solid text-accent-contrast hover:bg-accent-solid-hover`
   }
 
-  // Середина діапазону — підкладка без заливки.
-  if (state.inRange) return `${base} cursor-pointer bg-primary-50 text-accent`
+  // Середина діапазону — підкладка без заливки. У примусових кольорах
+  // підкладки немає, тож період тримають дві лінії.
+  if (state.inRange) {
+    return `${base} cursor-pointer bg-primary-50 text-accent forced-colors:[border-block:1px_solid_Highlight]`
+  }
 
   // Поза діапазоном — заокруглений hover, як у обраної дати: інакше при
   // наведенні клітинка квадратна, а після кліку — кругла, і день «стрибає».
-  if (state.outside) return `${base} cursor-pointer rounded-control text-muted opacity-60 hover:bg-hover`
+  // Сусідній місяць — `muted`, без додаткової прозорості: день клікабельний,
+  // а opacity-60 поверх muted давала 2.57:1 — цифру не прочитати на сонці.
+  if (state.outside) {
+    return `${base} cursor-pointer rounded-control text-muted hover:bg-hover forced-colors:text-[GrayText]`
+  }
   if (state.today) return `${base} cursor-pointer rounded-control font-semibold text-accent hover:bg-hover`
   return `${base} cursor-pointer rounded-control text-ink hover:bg-hover`
 }
 
-function ariaLabelFor(date: Date, state: ReturnType<typeof dayState>) {
-  let label = dayLabelFormatter.value.format(date)
-  if (state.rangeStart) label += ' — початок періоду'
-  if (state.rangeEnd) label += ' — кінець періоду'
+function ariaLabelFor(state: ReturnType<typeof dayState>) {
+  let label = dayLabelFormatter.value.format(state.date)
+  if (state.rangeStart) label += ` — ${uiText('початок періоду')}`
+  if (state.rangeEnd) label += ` — ${uiText('кінець періоду')}`
   return label
 }
 
@@ -320,6 +377,7 @@ function select(date: Date) {
   const day = startOfDay(date)
 
   if (props.mode === 'single') {
+    pickedKey = toDateKey(day)
     emit('update:modelValue', day)
     return
   }
@@ -334,6 +392,7 @@ function select(date: Date) {
     ? [pendingStart.value, day]
     : [day, pendingStart.value]
   pendingStart.value = null
+  pickedKey = [start, end].map(toDateKey).join('/')
   emit('update:modelValue', [start, end])
 }
 
@@ -342,7 +401,7 @@ function select(date: Date) {
 /* ------------------------------------------------------------------ */
 
 async function moveFocus(next: Date) {
-  const target = clampDate(next, props.min, props.max)
+  const target = clampDate(next, minDate.value, maxDate.value)
   focusedDate.value = target
 
   // Фокус виїхав за показані місяці — гортаємо.
@@ -380,6 +439,8 @@ function onKeydown(event: KeyboardEvent) {
    * гасилися preventDefault і обирали сфокусований день замість гортання.
    */
   if (!(event.target as Element | null)?.closest?.('[role="gridcell"]')) return
+  // Alt+← чи Cmd+← — це «Назад» браузера, а не попередній день.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
 
   const current = focusedDate.value
   const step: Record<string, () => Date> = {
@@ -423,7 +484,7 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="gridEl" class="inline-block" @keydown="onKeydown">
+  <div ref="gridEl" role="group" :aria-label="uiText(ariaLabel)" class="inline-block" @keydown="onKeydown">
     <div class="flex flex-col gap-4 sm:flex-row">
       <div v-for="(grid, gridIndex) in grids" :key="gridIndex" class="min-w-0">
         <slot
@@ -438,7 +499,7 @@ defineExpose({
               v-if="gridIndex === 0"
               type="button"
               class="relative flex h-10 w-10 items-center justify-center rounded-control text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 md:h-8 md:w-8 pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[''] pointer-coarse:after:h-12 pointer-coarse:after:w-12"
-              aria-label="Попередній місяць"
+              :aria-label="uiText('Попередній місяць')"
               :disabled="disabled"
               @click="setMonth(addMonths(viewMonth, -1))"
             >
@@ -448,10 +509,12 @@ defineExpose({
             </button>
             <span v-else class="h-10 w-10 md:h-8 md:w-8" aria-hidden="true" />
 
-            <!-- aria-live: інакше PageUp/PageDown міняє місяць беззвучно. -->
+            <!-- aria-live: інакше PageUp/PageDown міняє місяць беззвучно.
+                 Велика лише перша літера всього підпису: `capitalize` робив
+                 ще й «Серпень 2026 Р.». -->
             <span
               :id="`${baseId}-caption-${gridIndex}`"
-              class="flex-1 text-center text-sm font-semibold capitalize text-ink"
+              class="flex-1 text-center text-sm font-semibold text-ink first-letter:uppercase"
               aria-live="polite"
             >{{ monthFormatter.format(grid.month) }}</span>
 
@@ -459,7 +522,7 @@ defineExpose({
               v-if="gridIndex === grids.length - 1"
               type="button"
               class="relative flex h-10 w-10 items-center justify-center rounded-control text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 md:h-8 md:w-8 pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[''] pointer-coarse:after:h-12 pointer-coarse:after:w-12"
-              aria-label="Наступний місяць"
+              :aria-label="uiText('Наступний місяць')"
               :disabled="disabled"
               @click="setMonth(addMonths(viewMonth, 1))"
             >
@@ -473,13 +536,14 @@ defineExpose({
 
         <table
           role="grid"
-          :aria-labelledby="`${baseId}-caption-${gridIndex}`"
+          :aria-labelledby="$slots.header ? undefined : `${baseId}-caption-${gridIndex}`"
+          :aria-label="$slots.header ? monthFormatter.format(grid.month) : undefined"
           class="border-collapse"
         >
           <thead>
             <tr>
               <th v-if="showWeekNumbers" scope="col" class="w-8 pb-1">
-                <span class="sr-only">Номер тижня</span>
+                <span class="sr-only">{{ uiText('Номер тижня') }}</span>
               </th>
               <th
                 v-for="weekday in weekdays"
@@ -493,46 +557,51 @@ defineExpose({
             </tr>
           </thead>
           <tbody>
-            <tr v-for="week in 6" :key="week">
+            <tr v-for="(week, weekIndex) in grid.weeks" :key="weekIndex">
               <th
                 v-if="showWeekNumbers"
                 scope="row"
                 class="pr-1 text-right text-[11px] font-normal tabular-nums text-muted"
               >
-                {{ isoWeekNumber(grid.days[(week - 1) * 7]!) }}
+                <!-- Середина рядка, а не перший день: неділя — ще минулий
+                     тиждень ISO, і з weekStartsOn=0 номер відставав на один. -->
+                {{ isoWeekNumber(week[3]!.date) }}
               </th>
               <td
-                v-for="day in grid.days.slice((week - 1) * 7, week * 7)"
-                :key="day.toISOString()"
+                v-for="day in week"
+                :key="day.date.toISOString()"
                 role="gridcell"
-                :aria-selected="dayState(day, grid.month).selected"
+                :aria-selected="day.selected"
                 class="p-0"
               >
                 <!-- Прихований день лишається КОМІРКОЮ: role="grid" вимагає
                      однакової кількості клітинок у кожному рядку. -->
                 <span
-                  v-if="!showOutsideDays && dayState(day, grid.month).outside"
+                  v-if="!showOutsideDays && day.outside"
                   class="block"
                   :class="cellSize"
                   aria-hidden="true"
                 />
-                <slot v-else name="day" v-bind="dayState(day, grid.month)">
-                  <button
-                    type="button"
-                    :data-focused="dayState(day, grid.month).focused"
-                    :tabindex="dayState(day, grid.month).focused ? 0 : -1"
-                    :aria-disabled="dayState(day, grid.month).disabled || undefined"
-                    :aria-current="dayState(day, grid.month).today ? 'date' : undefined"
-                    :aria-label="ariaLabelFor(day, dayState(day, grid.month))"
-                    :class="dayClass(dayState(day, grid.month))"
-                    @click="select(day)"
-                    @mouseenter="hovered = day"
-                    @mouseleave="hovered = null"
-                    @focus="focusedDate = day"
-                  >
-                    <span aria-hidden="true">{{ day.getDate() }}</span>
-                  </button>
-                </slot>
+                <!-- Слот — усередині кнопки. Поки він її заміняв, власний вміст
+                     дня лишав календар без кліка, клавіатури й назв днів. -->
+                <button
+                  v-else
+                  type="button"
+                  :data-focused="day.focused"
+                  :tabindex="day.focused ? 0 : -1"
+                  :aria-disabled="day.disabled || undefined"
+                  :aria-current="day.today ? 'date' : undefined"
+                  :aria-label="ariaLabelFor(day)"
+                  :class="dayClass(day)"
+                  @click="select(day.date)"
+                  @mouseenter="hovered = day.date"
+                  @mouseleave="hovered = null"
+                  @focus="focusedDate = day.date"
+                >
+                  <slot name="day" v-bind="day">
+                    <span aria-hidden="true">{{ day.date.getDate() }}</span>
+                  </slot>
+                </button>
               </td>
             </tr>
           </tbody>

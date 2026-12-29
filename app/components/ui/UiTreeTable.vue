@@ -1,19 +1,28 @@
-<script setup lang="ts" generic="T extends Record<string, unknown>">
+<!--
+  `Record<string, any>`, а не `Record<string, unknown>`: під `unknown`
+  жоден `interface` вузла не проходив обмеження («Index signature for type
+  'string' is missing»). Те саме рішення, що в UiTable.
+-->
+<script setup lang="ts" generic="T extends Record<string, any>">
+import { uiLocale, uiText } from '~/composables/useUiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import UiCheckbox from './UiCheckbox.vue'
 import UiSkeleton from './UiSkeleton.vue'
 import TableColumnSettings from './table/ColumnSettings.vue'
+import TableMobileSort from './table/MobileSort.vue'
 import { useReducedMotion } from '~/composables/useReducedMotion'
 import {
+  fromNestedControl,
   keysBetween,
+  selectingTextIn,
   selectionState,
   subtractKeys,
   unionKeys,
   type SelectionKey,
 } from '~/utils/tableSelection'
 import {
+  branchKeys,
   branchSelection,
-  cascadeSelect,
   flattenTree,
   indexTree,
   reconcileLazySelection,
@@ -176,7 +185,10 @@ defineSlots<{
   'mobile-card'?: (props: { item: T; depth: number }) => unknown
   /** Показується замість «Даних немає». */
   empty?: () => unknown
-  /** Дії в панелі «Вибрано N». `clear` знімає виділення. */
+  /**
+   * Дії в панелі «Вибрано N». `selected` — усі обрані ключі разом із теками,
+   * зокрема з інших сторінок. `clear` знімає виділення.
+   */
   'selection-actions'?: (props: { selected: (string | number)[]; clear: () => void }) => unknown
 }>()
 
@@ -227,8 +239,8 @@ const DENSITY_CELL: Record<Density, string> = {
 
 const ALIGN_CELL: Record<Align, string> = {
   left: 'text-left',
-  center: 'text-center justify-center',
-  right: 'text-right justify-end',
+  center: 'text-center',
+  right: 'text-right',
 }
 
 /*
@@ -259,6 +271,17 @@ const BRANCH_BUTTON =
 const ROW_SEPARATOR =
   "after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-line after:content-['']"
 
+/*
+ * Фокус рядка малюється на КОМІРКАХ — ті самі класи, що в UiTable. Outline
+ * на самому <tr> не було видно ніколи: комірки позиційовані (роздільник,
+ * sticky), тож малюються поверх нього разом зі своїм непрозорим тлом.
+ */
+const ROW_FOCUS_RING =
+  '[&:focus-visible>td]:shadow-[inset_0_2px_0_var(--ring),inset_0_-2px_0_var(--ring)] ' +
+  '[&:focus-visible>td:first-child]:shadow-[inset_2px_2px_0_var(--ring),inset_0_-2px_0_var(--ring)] ' +
+  '[&:focus-visible>td:last-child]:shadow-[inset_-2px_2px_0_var(--ring),inset_0_-2px_0_var(--ring)] ' +
+  '[&:focus-visible>td:first-child:last-child]:shadow-[inset_0_0_0_2px_var(--ring)]'
+
 /**
  * Невидима зона дотику для шеврона.
  *
@@ -266,11 +289,22 @@ const ROW_SEPARATOR =
  * 36px зона 45px вилізла б на 4.5px у сусідні рядки з обох боків, і тап
  * по краю рядка N+1 згортав би гілку рядка N. По горизонталі 45px
  * безпечні — ліворуч напрямні, праворуч іконка, обидві некликабельні.
+ *
+ * select-none: швидкі «розгорнути — згорнути» — це подвійний клік, а він
+ * виділяв сусіднє слово.
  */
 const CHEVRON_TOUCH =
-  'pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 ' +
+  'select-none pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 ' +
   'pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 ' +
   "pointer-coarse:after:content-[''] pointer-coarse:after:h-full pointer-coarse:after:w-12"
+
+/**
+ * У картці сусідніх рядків немає, тож висота повна. Зона починається від
+ * лівого краю шеврона, а не від центру: ліворуч одразу зона прапорця.
+ */
+const CARD_CHEVRON_TOUCH =
+  'select-none pointer-coarse:after:absolute pointer-coarse:after:left-0 pointer-coarse:after:top-1/2 ' +
+  "pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[''] pointer-coarse:after:h-12 pointer-coarse:after:w-12"
 
 /* ---------------------------------------------------------------- */
 /*  Доступ до вузла                                                 */
@@ -299,7 +333,13 @@ function displayValue(item: T, key: string): string {
 /* ---------------------------------------------------------------- */
 
 const localHeaders = ref<TreeTableHeader[]>([])
-const localDensity = ref<Density>(props.density)
+/*
+ * Щільність, яку обрав САМ користувач; null — діє `density` споживача. У
+ * сховище йде лише вибір: раніше туди потрапляла й типова, тож після
+ * першого ж ресайзу колонки споживач уже не міг її змінити.
+ */
+const chosenDensity = ref<Density | null>(null)
+const localDensity = computed<Density>(() => (props.densityToggle && chosenDensity.value) || props.density)
 
 /*
  * Збережена розкладка застосовується ЛИШЕ після монтування.
@@ -391,7 +431,7 @@ function saveSettings() {
   writeStorage(settingsKey(), {
     schema: SETTINGS_SCHEMA,
     defaults: props.settingsVersion,
-    density: localDensity.value,
+    density: chosenDensity.value ?? undefined,
     headers: localHeaders.value.map((h) => ({
       value: h.value,
       width: h.width,
@@ -407,7 +447,7 @@ function commitHeaders() {
 
 function reconcile(incoming: TreeTableHeader[]) {
   const settings = loadSettings()
-  localDensity.value = settings?.density ?? props.density
+  chosenDensity.value = settings?.density ?? null
   localHeaders.value = mergeColumnSettings(
     incoming,
     settings?.headers ?? null,
@@ -418,10 +458,8 @@ function reconcile(incoming: TreeTableHeader[]) {
 // tableId у джерелах watch обов'язковий: його часто передають динамічно
 // (`shop-${id}`) при сталих headers — без цього наступна сутність
 // відкривалася б із розкладкою попередньої.
-// props.density теж у джерелах: споживач міняє щільність згори, а
-// reconcile без цього перечитував би її лише разом зі зміною колонок.
 watch(
-  [() => props.headers, () => props.tableId, () => props.density, isMounted],
+  [() => props.headers, () => props.tableId, isMounted],
   ([incoming]) => reconcile(incoming as TreeTableHeader[]),
   { immediate: true, deep: true },
 )
@@ -432,8 +470,10 @@ watch(
 
 const expandedIds = ref<Set<SelectionKey>>(new Set(props.expanded))
 
+// Копія в джерелі — щоб помітити й `expanded.push(id)`: масив той самий, а
+// вміст інший.
 watch(
-  () => props.expanded,
+  () => [...props.expanded],
   (ids) => {
     const next = new Set<SelectionKey>(ids)
     if (next.size !== expandedIds.value.size || [...next].some((id) => !expandedIds.value.has(id))) {
@@ -451,6 +491,9 @@ function persistExpanded() {
   writeStorage(expandedKey(), [...expandedIds.value].slice(-EXPANDED_LIMIT))
 }
 
+/** Гілки, відкриті зі сховища: ліниві ще мають попросити своїх дітей. */
+let restoredIds = new Set<SelectionKey>()
+
 /*
  * Відновлене розгортання перекриває props.expanded — і це навмисно.
  *
@@ -461,8 +504,9 @@ function persistExpanded() {
 watch([() => props.tableId, isMounted], ([tableId], [previousId]) => {
   if (!isMounted.value) return
   const stored = tableId ? readStorage(expandedKey()) : null
-  if (Array.isArray(stored) && stored.length) {
-    expandedIds.value = new Set(stored as SelectionKey[])
+  restoredIds = new Set(Array.isArray(stored) ? (stored as SelectionKey[]) : [])
+  if (restoredIds.size) {
+    expandedIds.value = new Set(restoredIds)
     emitExpanded()
     return
   }
@@ -563,6 +607,11 @@ const comparator = computed(() => {
   return (a: T, b: T) => compareValues(cellValue(a, sort.by), cellValue(b, sort.by), direction)
 })
 
+function applySort(next: TreeTableSort | null) {
+  internalSort.value = next
+  emit('update:sort', next)
+}
+
 function toggleSort(header: TreeTableHeader) {
   if (!header.sortable) return
   const current = internalSort.value
@@ -573,9 +622,7 @@ function toggleSort(header: TreeTableHeader) {
   // Третій клік скидає сортування — інакше повернутися до вихідного
   // порядку можна лише перезавантаженням сторінки.
   else next = null
-
-  internalSort.value = next
-  emit('update:sort', next)
+  applySort(next)
 }
 
 function ariaSort(header: TreeTableHeader): 'ascending' | 'descending' | 'none' | undefined {
@@ -583,6 +630,17 @@ function ariaSort(header: TreeTableHeader): 'ascending' | 'descending' | 'none' 
   if (internalSort.value?.by !== header.value) return 'none'
   return internalSort.value.dir === 'asc' ? 'ascending' : 'descending'
 }
+
+// Колонки для сортування над картками — див. table/MobileSort. Схована
+// колонка лишається у списку, поки дерево нею відсортоване: інакше
+// select показував би порожнє поле замість діючого порядку.
+const mobileSortHeaders = computed(() =>
+  props.mobileCards
+    ? localHeaders.value.filter(
+        (header) => header.sortable && (header.visible !== false || header.value === internalSort.value?.by),
+      )
+    : [],
+)
 
 /* ---------------------------------------------------------------- */
 /*  Плоский зріз і вікно                                            */
@@ -599,6 +657,21 @@ const flatRows = computed<TreeRow<T>[]>(() =>
 )
 
 const loadingSet = computed(() => new Set<SelectionKey>(props.loadingIds))
+
+/*
+ * Відновлена зі сховища лінива гілка теж просить дітей. Раніше `expand`
+ * ішов лише від кліку, і після перезавантаження тека стояла відкрита й
+ * порожня. Подія чекає на сам рядок: дерево часто приїжджає пізніше за
+ * монтування, а глибша тека з'являється лише разом із дітьми верхньої.
+ */
+watch(flatRows, (rows) => {
+  if (!restoredIds.size) return
+  for (const row of rows) {
+    if (!row.expanded || !restoredIds.delete(row.id)) continue
+    if (nodeChildren(row.item) !== undefined || loadingSet.value.has(row.id)) continue
+    emit('expand', { item: row.item, id: row.id, loaded: false })
+  }
+})
 
 /*
  * Поріг — це кількість рядків, і саме тому він безпечний.
@@ -686,6 +759,7 @@ function measureTable() {
   scrollLeft.value = el.scrollLeft
   viewportWidth.value = el.clientWidth
   if (el.clientHeight > 0 || hasResizeObserver) tableMeasured.value = el.clientHeight
+  keepFocus(el, rowEls)
 }
 
 function measureCards() {
@@ -693,6 +767,7 @@ function measureCards() {
   if (!el) return
   cardScrollTop.value = el.scrollTop
   if (el.clientHeight > 0 || hasResizeObserver) cardMeasured.value = el.clientHeight
+  keepFocus(el, cardEls)
 }
 
 const canScrollLeft = computed(() => scrollLeft.value > 1)
@@ -721,6 +796,15 @@ const headHeight = ref(0)
 
 const cornerStyle = computed(() => ({
   height: headHeight.value > 0 ? `${headHeight.value - 1}px` : CORNER_FALLBACK_HEIGHT[localDensity.value],
+}))
+
+/*
+ * scroll-padding — рівно висота шапки. Вона липка, а браузер про sticky не
+ * знає: доскролюючи до рядка чи прапорця вгорі, він ставив їх ПІД шапку.
+ */
+const scrollStyle = computed(() => ({
+  maxHeight: props.maxHeight === 'none' ? undefined : props.maxHeight,
+  scrollPaddingTop: headHeight.value > 0 ? `${headHeight.value}px` : undefined,
 }))
 
 let observer: ResizeObserver | null = null
@@ -762,17 +846,16 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', measureCards)
 })
 
+// Шапка входить у висоту вмісту: без неї межа виходила на рядок меншою, і
+// End лишав останній рядок під нижнім краєм.
 function maxScrollTop() {
-  return Math.max(0, flatRows.value.length * rowHeightPx.value - viewportHeight.value)
+  return Math.max(0, headHeight.value + flatRows.value.length * rowHeightPx.value - viewportHeight.value)
 }
 
 /*
- * Позиція КЛАМИТЬСЯ, а не скидається в нуль, як у UiVirtualList.
- *
- * Там набір items міняється цілком, і стара позиція нічого не означає.
- * Тут згортання однієї гілки в дереві на пів тисячі рядків лишає решту
- * на місці: телепорт на початок був би гіршим багом за той, який
- * скидання лікує.
+ * Позиція КЛАМИТЬСЯ, а не скидається в нуль: згортання однієї гілки в
+ * дереві на пів тисячі рядків лишає решту на місці, і телепорт на початок
+ * був би гіршим багом за той, який скидання лікує.
  */
 watch([() => flatRows.value.length, rowHeightPx], () => {
   const el = scrollEl.value
@@ -811,32 +894,85 @@ function setCardEl(id: SelectionKey, el: unknown) {
 const activeId = shallowRef<SelectionKey | null>(null)
 
 /*
- * Активний рядок зник (згорнули предка кліком по шеврону чи «Згорнути
- * все», відфільтрували) — Tab-зупинка переходить до НАЙБЛИЖЧОГО видимого
- * предка, а не на початок списку. Інакше після згортання глибокої гілки
- * клавіатурний користувач опинявся б на першому корені й шукав місце,
- * де щойно був, заново.
+ * Хто заступає активний рядок, що зник.
+ *
+ * Згорнули предка (клік по шеврону, «Згорнути все») — НАЙБЛИЖЧИЙ видимий
+ * предок, а не початок списку. Інакше після згортання глибокої гілки
+ * клавіатурний користувач опинявся б на першому корені й шукав місце, де
+ * щойно був, заново. Якщо ж тека над рядком відкрита, його видалили або
+ * відфільтрували, і місце бере сусід: наступний, а за ним — попередній.
  */
+function replacementFor(id: SelectionKey, previous: TreeRow<T>[], rows: TreeRow<T>[]) {
+  const gone = previous.find((row) => row.id === id)
+  if (!gone) return undefined
+  const left = new Map(rows.map((row) => [row.id, row]))
+
+  let parent = previous[gone.parentIndex]
+  while (parent && !left.has(parent.id)) parent = previous[parent.parentIndex]
+  const ancestor = parent && left.get(parent.id)
+  if (ancestor && !ancestor.expanded) return ancestor
+
+  const nearest = [...previous.slice(gone.index + 1), ...previous.slice(0, gone.index).reverse()]
+  const neighbour = nearest.find((row) => left.has(row.id))
+  return neighbour && left.get(neighbour.id)
+}
+
 watch(
   flatRows,
   (rows, previous) => {
     const current = activeId.value
     if (current !== null && rows.some((row) => row.id === current)) return
-    if (current !== null && previous) {
-      let row = previous.find((candidate) => candidate.id === current)
-      while (row && row.parentIndex >= 0) {
-        const parent = previous[row.parentIndex]
-        if (parent && rows.some((candidate) => candidate.id === parent.id)) {
-          activeId.value = parent.id
-          return
-        }
-        row = parent
-      }
-    }
-    activeId.value = rows[0]?.id ?? null
+    const next = (current !== null && previous && replacementFor(current, previous, rows)) || rows[0]
+    const focused =
+      current !== null && [rowEls, cardEls].some((els) => els.get(current)?.contains(document.activeElement))
+    activeId.value = next?.id ?? null
+    // Вузол рядка йде з DOM, і без цього фокус падав би на <body>.
+    if (focused && next) focusRow(next.index)
   },
   { immediate: true },
 )
+
+/*
+ * Рядок із tabindex=0. Активний виїжджає з вікна разом із прокруткою, і
+ * тоді жоден рядок у DOM не мав нуля: Tab проскакував дерево повністю.
+ * Замісник — перший рядок, який видно.
+ */
+function tabStop(rows: TreeRow<T>[], top: number, height: number): SelectionKey | null {
+  if (rows.some((row) => row.id === activeId.value)) return activeId.value
+  return (rows.find((row) => row.index * height >= top) ?? rows[rows.length - 1])?.id ?? null
+}
+
+const tabbableRowId = computed(() => tabStop(visibleRows.value, scrollTop.value, rowHeightPx.value))
+const tabbableCardId = computed(() => tabStop(visibleCards.value, cardScrollTop.value, props.cardHeight))
+
+/** Контейнер тримає фокус замість рядка, що виїхав із вікна. */
+const holdsFocus = shallowRef(false)
+
+/*
+ * Сфокусований рядок виїхав із вікна — його вузла більше немає, і фокус
+ * падав на <body>: стрілка гортала сторінку, а Tab починав із шапки сайту.
+ * Доки рядка немає, фокус тримає контейнер; щойно той повернувся —
+ * віддає назад.
+ */
+function keepFocus(box: HTMLElement, els: Map<SelectionKey, HTMLElement>) {
+  const focused = document.activeElement
+  if (!isVirtual.value || !box.contains(focused)) return
+  const id =
+    focused === box
+      ? holdsFocus.value ? activeId.value : null
+      : [...els].find(([, el]) => el.contains(focused))?.[0] ?? null
+  if (id === null) return
+  void nextTick(() => {
+    const el = els.get(id)
+    if (el) {
+      if (document.activeElement === box) el.focus({ preventScroll: true })
+      return
+    }
+    activeId.value = id
+    holdsFocus.value = true
+    box.focus({ preventScroll: true })
+  })
+}
 
 const prefersReducedMotion = useReducedMotion()
 
@@ -880,12 +1016,15 @@ function focusRow(index: number) {
   }
 
   // preventScroll обов'язковий: без нього браузер сам доскролює до рядка
-  // і б'ється з нашим scrollTop — видно як подвійний стрибок.
+  // і б'ється з нашим scrollTop — видно як подвійний стрибок. Рядок, що вже
+  // Є в DOM, але стоїть за краєм (запас вікна, коротка таблиця без вікна,
+  // maxHeight="none"), показує scrollIntoView: він рухає рівно на нестачу.
   void nextTick(() => {
     const target = tableHidden
       ? (cardEls.get(row.id) ?? rowEls.get(row.id))
       : (rowEls.get(row.id) ?? cardEls.get(row.id))
     target?.focus({ preventScroll: true })
+    target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   })
 }
 
@@ -898,24 +1037,26 @@ function focusRow(index: number) {
 let typeahead = ''
 let typeaheadTimer: ReturnType<typeof setTimeout> | undefined
 
-function onTypeahead(row: TreeRow<T>, key: string) {
-  if (typeaheadTimer) clearTimeout(typeaheadTimer)
-  typeahead += key.toLocaleLowerCase('uk')
-  typeaheadTimer = setTimeout(() => (typeahead = ''), 600)
-
+function findByLabel(row: TreeRow<T>, prefix: string): number {
   const rows = flatRows.value
   const total = rows.length
   // Одна літера — шукаємо з НАСТУПНОГО рядка (повторне натискання
   // циклює збіги); довший префікс — з поточного, бо він уточнює.
-  const startAt = typeahead.length > 1 ? row.index : row.index + 1
+  const startAt = prefix.length > 1 ? row.index : row.index + 1
   for (let step = 0; step < total; step++) {
     const index = (startAt + step) % total
-    const label = displayValue(rows[index]!.item, treeColumnValue.value).toLocaleLowerCase('uk')
-    if (label.startsWith(typeahead)) {
-      focusRow(index)
-      return
-    }
+    const label = displayValue(rows[index]!.item, treeColumnValue.value).toLocaleLowerCase(uiLocale())
+    if (label.startsWith(prefix)) return index
   }
+  return -1
+}
+
+function onTypeahead(row: TreeRow<T>, key: string) {
+  if (typeaheadTimer) clearTimeout(typeaheadTimer)
+  typeahead += key.toLocaleLowerCase(uiLocale())
+  typeaheadTimer = setTimeout(() => (typeahead = ''), 600)
+  const index = findByLabel(row, typeahead)
+  if (index >= 0) focusRow(index)
 }
 
 onBeforeUnmount(() => {
@@ -923,6 +1064,9 @@ onBeforeUnmount(() => {
 })
 
 function onRowKeydown(event: KeyboardEvent, row: TreeRow<T>) {
+  // Shift, затиснутий під час кліку мишею, клавіатури не стосується.
+  pendingShift.value = false
+
   /*
    * Клавіші з вкладених контролів — не команди рядка.
    *
@@ -966,6 +1110,8 @@ function onRowKeydown(event: KeyboardEvent, row: TreeRow<T>) {
     clearSelection()
     return
   }
+  // Alt+← чи Cmd+← — це «Назад» браузера, а не батьківський рядок.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
 
   const last = flatRows.value.length - 1
   const page = Math.max(1, Math.floor(viewportHeight.value / rowHeightPx.value) - 1)
@@ -1018,15 +1164,24 @@ function onRowKeydown(event: KeyboardEvent, row: TreeRow<T>) {
     case ' ':
       // Space без preventDefault прокручує контейнер замість дії.
       event.preventDefault()
-      if (props.selectable) toggleRow(row, !rowSelection(row).checked)
+      // Посеред набору пробіл — частина підпису («Розділ 4»), а не команда.
+      if (typeahead && findByLabel(row, `${typeahead} `) >= 0) onTypeahead(row, ' ')
+      else if (props.selectable) toggleRow(row, !rowSelection(row).checked)
       else activate(row)
       return
     default:
-      if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.key.length === 1) {
         event.preventDefault()
         onTypeahead(row, event.key)
       }
   }
+}
+
+// Фокус тримає контейнер (див. keepFocus) — клавіші все одно йдуть
+// активному рядку, і стрілка повертає до нього.
+function onContainerKeydown(event: KeyboardEvent) {
+  const row = holdsFocus.value && flatRows.value.find((candidate) => candidate.id === activeId.value)
+  if (row) onRowKeydown(event, row)
 }
 
 function activate(row: TreeRow<T>) {
@@ -1034,8 +1189,9 @@ function activate(row: TreeRow<T>) {
   else if (row.hasChildren) toggle(row)
 }
 
-function onRowClick(row: TreeRow<T>) {
+function onRowClick(event: MouseEvent, row: TreeRow<T>) {
   activeId.value = row.id
+  if (fromNestedControl(event) || selectingTextIn(event.currentTarget as Element | null)) return
   if (props.expandOnClick && row.hasChildren) toggle(row)
   if (props.rowClickable) emit('rowClick', row.item)
 }
@@ -1128,26 +1284,50 @@ function toggleAll(next: boolean) {
  * натискання ще не перетворилось на зміну.
  */
 const pendingShift = shallowRef(false)
-let selectionAnchor: SelectionKey | null = null
+
+/*
+ * Shift+клік розширює і виділення ТЕКСТУ від попереднього кліку. Гасимо
+ * його лише на цьому жесті: select-none на всьому дереві, що стояв тут
+ * раніше, забороняв копіювати з нього будь-що.
+ */
+function onSelectionMousedown(event: MouseEvent) {
+  if (event.shiftKey) event.preventDefault()
+}
+
+/** Останнє перемикання без Shift: рядок і стан, який він отримав. */
+let selectionAnchor: { id: SelectionKey; checked: boolean } | null = null
 
 function toggleRow(row: TreeRow<T>, next: boolean) {
   const index = selectionIndex.value
+  const anchor = pendingShift.value ? selectionAnchor : null
+  pendingShift.value = false
   if (!index || !canSelectId(row.id)) return
 
-  if (pendingShift.value && selectionAnchor !== null) {
-    // Порядок ПОКАЗУ, а не порядок даних: Shift виділяє те, що видно між
-    // двома рядками — з урахуванням сортування й згорнутих гілок.
-    const ordered = flatRows.value.filter((r) => canSelectId(r.id)).map((r) => r.id)
-    const rangeKeys = keysBetween(ordered, selectionAnchor, row.id)
-    emit(
-      'update:selected',
-      next ? unionKeys(props.selected, rangeKeys) : subtractKeys(props.selected, rangeKeys),
-    )
+  // Порядок ПОКАЗУ, а не порядок даних: Shift виділяє те, що видно між
+  // двома рядками — з урахуванням сортування й згорнутих гілок. Якір, якого
+  // вже не видно, діапазону не дає — це звичайний клік.
+  const ordered = anchor ? flatRows.value.filter((r) => canSelectId(r.id)).map((r) => r.id) : []
+  let ids = [row.id]
+  let checked = next
+  if (anchor && ordered.includes(anchor.id)) {
+    ids = keysBetween(ordered, anchor.id, row.id)
+    checked = anchor.checked
   } else {
-    selectionAnchor = row.id
-    emit('update:selected', cascadeSelect(props.selected, index, row.id, next, canSelectId))
+    selectionAnchor = { id: row.id, checked: next }
   }
-  pendingShift.value = false
+
+  /*
+   * Зняття забирає і ПРЕДКІВ: позначена тека означає «обрано все
+   * всередині». Доки вона лишалась у наборі, звірка нижче доливала щойно
+   * зняту дитину назад, і зняти її було неможливо.
+   */
+  const branch = ids.flatMap((id) => branchKeys(index, id, canSelectId))
+  emit(
+    'update:selected',
+    checked
+      ? unionKeys(props.selected, branch)
+      : subtractKeys(props.selected, [...branch, ...ids.flatMap((id) => index.ancestors.get(id) ?? [])]),
+  )
 }
 
 function clearSelection() {
@@ -1155,24 +1335,58 @@ function clearSelection() {
   if (props.selected.length) emit('update:selected', [])
 }
 
-/*
- * Доливання щойно завантажених нащадків до вже позначених гілок.
- *
- * У лінивому режимі тека позначається тоді, коли її дітей ще немає.
- * Без цього кроку розгортання показало б непозначених дітей під
- * позначеним батьком. reconcile ідемпотентний і повертає ВХІДНИЙ масив,
- * коли додавати нічого — тож порівняння по посиланню гасить цикл.
- */
-watch([selectionIndex, () => props.selected], () => {
-  const index = selectionIndex.value
-  if (!index || !props.selected.length) return
-  const next = reconcileLazySelection(props.selected, index, canSelectId)
-  if (next !== props.selected) emit('update:selected', next)
+/** Гілки, чиїх дітей ще не завантажено. */
+const unloadedIds = computed(() => {
+  const ids = new Set<SelectionKey>()
+  if (!props.selectable) return ids
+  walkTree(props.items, (item) => {
+    if (nodeHasChildren(item) && nodeChildren(item) === undefined) ids.add(nodeId(item))
+  })
+  return ids
 })
+
+/** Гілки набору, чий вміст уже звірено. Решта ще чекає на своїх дітей. */
+let settled = new Set<SelectionKey>()
+
+/*
+ * Звірка набору з даними: позначена тека означає «обрано все всередині».
+ *
+ * У лінивому режимі тека позначається тоді, коли її дітей ще немає, тож
+ * щойно завантажені доливаються — саме їх користувач і мав на увазі. Решта
+ * нових вузлів — ні: тека, позначена під фільтром, після його зняття мовчки
+ * забирала в набір усе, чого користувач не бачив, а набір іде в «видалити
+ * обране». Така тека виходить із набору й показується частковою.
+ */
+watch(
+  [selectionIndex, () => [...props.selected], unloadedIds],
+  ([index, selected, unloaded], [, previousSelected]) => {
+    if (!index) return
+    const isLoaded = (id: SelectionKey) => index.descendants.has(id) && !unloaded.has(id)
+    const whole = (ids: SelectionKey[]) => {
+      const chosen = new Set(ids)
+      return ids.filter(
+        (id) => !index.descendants.get(id)?.some((child) => !chosen.has(child) && canSelectId(child)),
+      )
+    }
+
+    // Перший прогін лише запам'ятовує: початковий набір задав споживач.
+    if (!previousSelected) {
+      settled = new Set(whole(selected).filter(isLoaded))
+      return
+    }
+
+    const arrived = selected.filter((id) => !settled.has(id) && isLoaded(id))
+    const filled = unionKeys(selected, reconcileLazySelection(arrived, index, canSelectId))
+    const next = whole(filled)
+    settled = new Set(next.filter((id) => settled.has(id) || isLoaded(id)))
+    if (filled.length > selected.length || next.length < filled.length) emit('update:selected', next)
+  },
+  { immediate: true },
+)
 
 /** Доступне ім'я прапорця рядка. Голе «Обрати рядок» нічого не розрізняє. */
 function rowSelectionLabel(row: TreeRow<T>): string {
-  return `Обрати гілку ${displayValue(row.item, treeColumnValue.value)}`
+  return uiText('Обрати гілку {name}', { name: displayValue(row.item, treeColumnValue.value) })
 }
 
 /* ---------------------------------------------------------------- */
@@ -1192,7 +1406,8 @@ function patchHeader(value: string, patch: Partial<TreeTableHeader>) {
 }
 
 function onResizeStart(event: PointerEvent, header: TreeTableHeader) {
-  if (!isResizable(header)) return
+  // Права кнопка відкриває меню браузера, а не тягне межу.
+  if (event.button !== 0 || !isResizable(header)) return
   // Без цього pointerdown на хваті долетить до кнопки сортування в тому
   // самому <th>, і кожен ресайз перемикав би сортування.
   event.preventDefault()
@@ -1234,7 +1449,7 @@ function onSettingsHeaders(next: TreeTableHeader[]) {
 }
 
 function onSettingsDensity(next: Density) {
-  localDensity.value = next
+  chosenDensity.value = next
   saveSettings()
 }
 
@@ -1246,7 +1461,6 @@ function resetAll() {
       // див. writeStorage
     }
   }
-  localDensity.value = props.density
   reconcile(props.headers)
   emit('update:headers', localHeaders.value)
 }
@@ -1261,6 +1475,11 @@ const showEmpty = computed(() => !props.loading && flatRows.value.length === 0)
 function alignClass(header: TreeTableHeader) {
   return ALIGN_CELL[header.align ?? 'left']
 }
+
+/** Поля картки: колонка ієрархії в ній — заголовок. */
+const cardHeaders = computed(() =>
+  visibleHeaders.value.filter((header) => header.value !== treeColumnValue.value),
+)
 
 /** Відступ картки: та сама глибина, але без напрямних — на 375px вони зайві. */
 function cardIndent(depth: number) {
@@ -1327,17 +1546,20 @@ defineExpose({
     де сцена демо — flex із justify-center: корінь ставав ширшим за сцену і
     вилазив ПОРІВНУ з обох боків, а зовнішній overflow-hidden обрізав і
     ліву, і праву частину.
+
+    select-none — лише на час ресайзу; від виділення тексту Shift+кліком
+    береже onSelectionMousedown.
   -->
-  <div class="w-full min-w-0" :class="{ 'select-none': !!resizing || selectable }">
+  <div class="w-full min-w-0" :class="{ 'select-none': !!resizing }">
     <!--
       Панель ЗОВНІ контейнера з overflow-auto: усередині нього вона з'їхала
       б горизонтально разом із таблицею і зникла б з очей рівно тоді, коли
       користувач прокрутив до колонки, заради якої й виділяв гілки.
     -->
     <Transition
-      enter-active-class="transition duration-150 ease-out"
+      enter-active-class="transition duration-(--duration-base) ease-out"
       enter-from-class="-translate-y-1 opacity-0"
-      leave-active-class="transition duration-100 ease-in"
+      leave-active-class="transition duration-(--duration-fast) ease-in"
       leave-to-class="-translate-y-1 opacity-0"
     >
       <div
@@ -1345,7 +1567,7 @@ defineExpose({
         class="mb-2 flex flex-wrap items-center gap-3 rounded-card border border-accent-solid bg-primary-50 px-3 py-2"
       >
         <p class="text-sm font-medium text-accent" role="status" aria-live="polite">
-          Вибрано {{ selectedCount }}
+          {{ uiText('Вибрано {count}', { count: selectedCount }) }}
         </p>
         <div class="ml-auto flex flex-wrap items-center gap-2">
           <slot name="selection-actions" :selected="props.selected" :clear="clearSelection" />
@@ -1354,20 +1576,31 @@ defineExpose({
             class="rounded-control px-2.5 py-1.5 text-sm text-accent transition-colors hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             @click="clearSelection"
           >
-            Зняти вибір
+            {{ uiText('Зняти вибір') }}
           </button>
         </div>
       </div>
     </Transition>
 
     <!--
-      Рядок над картками — лише нижче md: шапки в картках немає, тож і
-      кута для кнопки налаштувань теж. Від шапки таблиці їх відрізняє лише
-      вигляд тригера; панель і її стан ті самі.
+      Рядок над картками — лише нижче md: шапки в картках немає, тож ні
+      сортування, ні кута для кнопки налаштувань теж. Від шапки таблиці
+      кнопку відрізняє лише вигляд тригера; панель і її стан ті самі.
     -->
-    <div v-if="showSettings && mobileCards" class="mb-2 flex items-center justify-end md:hidden">
+    <div
+      v-if="mobileCards && (showSettings || mobileSortHeaders.length)"
+      class="mb-2 flex items-center gap-2 md:hidden"
+    >
+      <TableMobileSort
+        v-if="mobileSortHeaders.length"
+        :headers="mobileSortHeaders"
+        :sort="internalSort"
+        @update:sort="applySort"
+      />
       <TableColumnSettings
+        v-if="showSettings"
         trigger="toolbar"
+        class="ml-auto"
         :headers="localHeaders"
         :density="localDensity"
         :density-toggle="densityToggle"
@@ -1379,14 +1612,24 @@ defineExpose({
       >
         <template #extra>
           <div class="border-t border-line px-3 py-2">
-            <p class="mb-1.5 text-xs font-medium text-muted">Гілки</p>
+            <p class="mb-1.5 text-xs font-medium text-muted">{{ uiText('Гілки') }}</p>
             <div class="flex gap-1">
-              <button type="button" :class="BRANCH_BUTTON" @click="expandAll">Розгорнути всі</button>
-              <button type="button" :class="BRANCH_BUTTON" @click="collapseAll">Згорнути всі</button>
+              <button type="button" :class="BRANCH_BUTTON" @click="expandAll">{{ uiText('Розгорнути всі') }}</button>
+              <button type="button" :class="BRANCH_BUTTON" @click="collapseAll">{{ uiText('Згорнути всі') }}</button>
             </div>
           </div>
         </template>
       </TableColumnSettings>
+    </div>
+
+    <!-- «Обрати всі» живе в шапці таблиці, а на картках її немає. -->
+    <div v-if="mobileCards && allSelectableKeys.length" class="mb-2 ml-px flex min-h-12 items-center pl-6 md:hidden">
+      <UiCheckbox
+        :model-value="headerSelection === 'all'"
+        :indeterminate="headerSelection === 'some'"
+        :label="uiText('Обрати всі вузли дерева')"
+        @update:model-value="toggleAll($event)"
+      />
     </div>
 
     <!--
@@ -1395,12 +1638,17 @@ defineExpose({
       сторінки — див. UiTable. group/table проявляє кнопку в куті шапки.
     -->
     <div class="group/table relative isolate">
+      <!-- tabindex="-1" — щоб контейнер міг прийняти фокус рядка, який
+           виїхав із вікна (keepFocus). У Tab-обхід він не потрапляє. -->
       <div
         ref="scrollEl"
-        class="scrollbar-thin relative overflow-auto rounded-card border border-line bg-card"
+        tabindex="-1"
+        class="scrollbar-thin relative overflow-auto rounded-card border border-line bg-card focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         :class="mobileCards ? 'hidden md:block' : ''"
-        :style="maxHeight === 'none' ? undefined : { maxHeight }"
+        :style="scrollStyle"
         @scroll.passive="measureTable"
+        @keydown.self="onContainerKeydown"
+        @blur="holdsFocus = false"
       >
         <!--
           Сітка з однією клітинкою, де дерево й кнопка налаштувань лежать
@@ -1428,10 +1676,10 @@ defineExpose({
                  панелі. -->
             <template #extra>
               <div class="border-t border-line px-3 py-2">
-                <p class="mb-1.5 text-xs font-medium text-muted">Гілки</p>
+                <p class="mb-1.5 text-xs font-medium text-muted">{{ uiText('Гілки') }}</p>
                 <div class="flex gap-1">
-                  <button type="button" :class="BRANCH_BUTTON" @click="expandAll">Розгорнути всі</button>
-                  <button type="button" :class="BRANCH_BUTTON" @click="collapseAll">Згорнути всі</button>
+                  <button type="button" :class="BRANCH_BUTTON" @click="expandAll">{{ uiText('Розгорнути всі') }}</button>
+                  <button type="button" :class="BRANCH_BUTTON" @click="collapseAll">{{ uiText('Згорнути всі') }}</button>
                 </div>
               </div>
             </template>
@@ -1450,7 +1698,7 @@ defineExpose({
           -->
           <table
             role="treegrid"
-            :aria-label="ariaLabel"
+            :aria-label="uiText(ariaLabel)"
             :aria-rowcount="flatRows.length + 1"
             :aria-busy="loading || undefined"
             :aria-multiselectable="selectable || undefined"
@@ -1487,7 +1735,7 @@ defineExpose({
                     class="w-5"
                     @update:model-value="toggleAll($event)"
                   >
-                    <span class="sr-only">Обрати всі вузли дерева</span>
+                    <span class="sr-only">{{ uiText('Обрати всі вузли дерева') }}</span>
                   </UiCheckbox>
                 </th>
                 <th
@@ -1496,11 +1744,11 @@ defineExpose({
                   scope="col"
                   :aria-sort="ariaSort(header)"
                   :title="header.title"
-                  class="group/th relative border-b border-line bg-subtle py-2 font-medium text-muted"
+                  class="group/th sticky top-0 border-b border-line bg-subtle py-2 font-medium text-muted"
                   :class="[
                     densityCell,
                     alignClass(header),
-                    isTreeSticky(header) ? 'sticky top-0 z-30' : 'sticky top-0 z-20',
+                    isTreeSticky(header) ? 'z-30' : 'z-20',
                     isTreeSticky(header) && canScrollLeft ? 'ui-tree-table-sticky-edge' : '',
                     showSettings && index === visibleHeaders.length - 1 ? CORNER_RESERVE[localDensity] : '',
                   ]"
@@ -1511,8 +1759,12 @@ defineExpose({
                       v-if="header.sortable"
                       type="button"
                       class="group relative inline-flex max-w-full items-center gap-1 rounded-control transition-colors hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-12 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']"
+                      :class="header.align === 'right' ? 'flex-row-reverse' : ''"
                       @click="toggleSort(header)"
                     >
+                      <!-- Стрілка підпису, вирівняного праворуч, — ліворуч від
+                           нього: інакше вона відсуває його від краю, на якому
+                           стоять числа колонки. -->
                       <!-- Зона дотику — 45px заввишки (h-12), але не ширша за
                            підпис: праворуч у комірці живе ручка зміни ширини. -->
                       <span class="truncate">{{ header.text }}</span>
@@ -1551,8 +1803,8 @@ defineExpose({
                        курсором на невидиму смужку в 6px. -->
                   <span
                     v-if="isResizable(header)"
-                    class="absolute inset-y-1.5 right-0 w-1 rounded-full bg-line-strong opacity-0 transition-opacity cursor-col-resize touch-none group-hover/th:opacity-100 hover:bg-accent-solid"
-                    :class="resizing?.value === header.value ? 'opacity-100 bg-accent-solid' : ''"
+                    class="absolute inset-y-1.5 right-0 w-1 cursor-col-resize touch-none rounded-full transition-opacity"
+                    :class="resizing?.value === header.value ? 'bg-accent-solid' : 'bg-line-strong opacity-0 group-hover/th:opacity-100 hover:bg-accent-solid'"
                     @pointerdown="onResizeStart($event, header)"
                     @pointermove="onResizeMove"
                     @pointerup="onResizeEnd"
@@ -1598,7 +1850,7 @@ defineExpose({
               <tr v-else-if="showEmpty">
                 <td :colspan="columnCount" class="p-0">
                   <slot name="empty">
-                    <p class="px-4 py-10 text-center text-sm text-muted">{{ emptyText }}</p>
+                    <p class="px-4 py-10 text-center text-sm text-muted">{{ uiText(emptyText) }}</p>
                   </slot>
                 </td>
               </tr>
@@ -1615,7 +1867,7 @@ defineExpose({
                   v-for="row in visibleRows"
                   :key="String(row.id)"
                   :ref="(el) => setRowEl(row.id, el)"
-                  :tabindex="row.id === activeId ? 0 : -1"
+                  :tabindex="row.id === tabbableRowId ? 0 : -1"
                   :aria-level="row.depth + 1"
                   :aria-posinset="row.posinset"
                   :aria-setsize="row.setsize"
@@ -1623,24 +1875,27 @@ defineExpose({
                   :aria-expanded="row.hasChildren ? row.expanded : undefined"
                   :aria-selected="selectable ? rowSelection(row).checked : undefined"
                   :aria-busy="loadingSet.has(row.id) || undefined"
-                  class="focus:outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  class="focus:outline-none"
                   :class="[
+                    ROW_FOCUS_RING,
                     rowSelection(row).checked ? 'bg-primary-50' : 'bg-card hover:bg-hover',
                     rowClickable || expandOnClick ? 'cursor-pointer' : '',
                     rowClass?.(row.item),
                   ]"
-                  @click="onRowClick(row)"
+                  @focus="activeId = row.id"
+                  @click="onRowClick($event, row)"
                   @keydown="onRowKeydown($event, row)"
                 >
                   <!-- @click.stop обов'язковий: без нього перемикання
                        прапорця ще й «активує» рядок. -->
                   <td
                     v-if="selectable"
-                    class="relative bg-inherit px-2"
-                    :class="[ROW_SEPARATOR, stickyTreeColumn ? 'sticky left-0 z-10' : '']"
+                    class="bg-inherit px-2"
+                    :class="[ROW_SEPARATOR, stickyTreeColumn ? 'sticky left-0 z-10' : 'relative']"
                     role="gridcell"
                     @click.stop
                     @pointerdown="pendingShift = $event.shiftKey"
+                    @mousedown="onSelectionMousedown"
                   >
                     <div class="flex items-center" :style="{ height: `${rowHeightPx}px` }">
                       <UiCheckbox
@@ -1659,11 +1914,11 @@ defineExpose({
                     v-for="header in visibleHeaders"
                     :key="header.value"
                     :role="header.value === treeColumnValue ? 'rowheader' : 'gridcell'"
-                    class="relative bg-inherit"
+                    class="bg-inherit"
                     :class="[
                       densityCell,
                       ROW_SEPARATOR,
-                      isTreeSticky(header) ? 'sticky z-10' : '',
+                      isTreeSticky(header) ? 'sticky z-10' : 'relative',
                       isTreeSticky(header) && canScrollLeft ? 'ui-tree-table-sticky-edge' : '',
                     ]"
                     :style="isTreeSticky(header) ? treeStickyStyle : undefined"
@@ -1798,7 +2053,7 @@ defineExpose({
                         />
                       </span>
 
-                      <span class="min-w-0 flex-1 truncate text-ink">
+                      <span class="min-w-0 flex-1 truncate text-ink" :class="alignClass(header)">
                         <slot
                           name="label"
                           :item="row.item"
@@ -1816,7 +2071,13 @@ defineExpose({
                       class="flex items-center overflow-hidden"
                       :style="{ height: `${rowHeightPx}px` }"
                     >
-                      <span class="min-w-0 flex-1 truncate">
+                      <!-- Вирівнювання — на самому span: у flex-комірці він
+                           займає всю ширину, і text-align на <td> до тексту
+                           не доходив би. -->
+                      <span
+                        class="min-w-0 flex-1 truncate"
+                        :class="[alignClass(header), header.align === 'right' ? 'tabular-nums' : '']"
+                      >
                         <slot
                           :name="`cell-${header.value}`"
                           :item="row.item"
@@ -1845,10 +2106,12 @@ defineExpose({
 
       <!-- Оверлей оновлення: дані вже є, але йде повторний запит. Заміняти
            їх скелетоном було б гірше — дерево блимало б на кожному
-           сортуванні чи фільтрі, а розгорнуті гілки «стрибали» б. -->
+           сортуванні чи фільтрі, а розгорнуті гілки «стрибали» б. z-10 — щоб
+           лягти й на закріплені колонки (z-10, але раніше в DOM), а шапку
+           (z-20) лишити живою. -->
       <div
         v-if="loading && flatRows.length > 0"
-        class="absolute inset-0 items-start justify-center rounded-card bg-card/60 pt-12 backdrop-blur-[1px]"
+        class="absolute inset-0 z-10 items-start justify-center rounded-card bg-card/60 pt-12 backdrop-blur-[1px]"
         :class="mobileCards ? 'hidden md:flex' : 'flex'"
         aria-hidden="true"
       >
@@ -1857,7 +2120,7 @@ defineExpose({
             <circle class="opacity-30" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" />
             <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
           </svg>
-          Оновлення…
+          {{ uiText('Оновлення…') }}
         </span>
       </div>
 
@@ -1884,138 +2147,196 @@ defineExpose({
       на сервері ширини вікна немає, і будь-яка гілка по брейкпойнту
       розійшлася б із прередереним HTML.
     -->
-    <div
-      v-if="mobileCards"
-      ref="cardEl"
-      role="tree"
-      :aria-label="ariaLabel"
-      class="scrollbar-thin overflow-y-auto md:hidden"
-      :style="maxHeight === 'none' ? undefined : { maxHeight }"
-      @scroll.passive="measureCards"
-    >
-      <p
-        v-if="showEmpty"
-        class="rounded-card border border-line px-4 py-10 text-center text-sm text-muted"
-      >
-        {{ emptyText }}
-      </p>
+    <div v-if="mobileCards" class="relative md:hidden">
+      <!-- Ті самі стани, що й у таблиці: раніше телефон на час першого запиту
+           показував порожнечу, оновлення не показував зовсім, а замість слота
+           empty — голий emptyText. -->
+      <div v-if="showEmpty" class="rounded-card border border-line bg-card">
+        <slot name="empty">
+          <p class="px-4 py-10 text-center text-sm text-muted">{{ uiText(emptyText) }}</p>
+        </slot>
+      </div>
 
-      <div v-if="cardRange.topPad > 0" :style="{ height: `${cardRange.topPad}px` }" aria-hidden="true" />
-
+      <!-- v-show, а не v-if: за цим вузлом стежить ResizeObserver, підключений
+           один раз на монтуванні. -->
       <div
-        v-for="row in showEmpty ? [] : visibleCards"
-        :key="`card-${row.id}`"
-        :ref="(el) => setCardEl(row.id, el)"
-        role="treeitem"
-        :tabindex="row.id === activeId ? 0 : -1"
-        :aria-level="row.depth + 1"
-        :aria-posinset="row.posinset"
-        :aria-setsize="row.setsize"
-        :aria-expanded="row.hasChildren ? row.expanded : undefined"
-        :aria-selected="selectable ? rowSelection(row).checked : undefined"
-        :aria-busy="loadingSet.has(row.id) || undefined"
-        :style="{ height: `${cardHeight}px`, ...cardIndent(row.depth) }"
-        class="rounded-card pb-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        @keydown="onRowKeydown($event, row)"
+        v-show="!showEmpty"
+        ref="cardEl"
+        role="tree"
+        tabindex="-1"
+        :aria-label="uiText(ariaLabel)"
+        :aria-multiselectable="selectable || undefined"
+        :aria-busy="loading || undefined"
+        class="scrollbar-thin overflow-y-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        :style="maxHeight === 'none' ? undefined : { maxHeight }"
+        @scroll.passive="measureCards"
+        @keydown.self="onContainerKeydown"
+        @blur="holdsFocus = false"
       >
-        <!--
-          Проміжок між картками — паддінг УСЕРЕДИНІ фіксованої висоти, а
-          не marginBottom на картці. Марджин додається до cardHeight, і
-          крок списку перестає збігатися з числом, на яке вікно множить
-          індекс: 88px картки плюс 7.5px марджину дають 95.5 замість 96,
-          і на двохстах картках полотно коротшає на сотню пікселів.
-        -->
-        <div
-          class="flex h-full items-start gap-2 overflow-hidden rounded-card border border-line bg-card pr-3 pt-2"
-          :class="[
-            rowSelection(row).checked ? 'border-accent-solid bg-primary-50' : '',
-            rowClass?.(row.item),
-          ]"
-        >
-        <div v-if="selectable" class="pt-0.5" @pointerdown="pendingShift = $event.shiftKey">
-          <UiCheckbox
-            :model-value="rowSelection(row).checked"
-            :indeterminate="rowSelection(row).indeterminate"
-            :disabled="!canSelectId(row.id)"
-            class="w-5"
-            @update:model-value="toggleRow(row, $event)"
-          >
-            <span class="sr-only">{{ rowSelectionLabel(row) }}</span>
-          </UiCheckbox>
-        </div>
-
-        <span
-          v-if="row.hasChildren"
-          class="relative flex h-6 w-6 shrink-0 items-center justify-center text-muted"
-          :class="CHEVRON_TOUCH"
-          aria-hidden="true"
-          @click.stop="toggle(row)"
-        >
-          <svg
-            v-if="loadingSet.has(row.id)"
-            class="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
-            viewBox="0 0 24 24"
-            fill="none"
+        <template v-if="showSkeleton">
+          <div
+            v-for="row in skeletonRows"
+            :key="`card-sk-${row}`"
+            class="pb-2"
+            :style="{ height: `${cardHeight}px`, ...cardIndent(0) }"
             aria-hidden="true"
           >
+            <div class="h-full space-y-1.5 overflow-hidden rounded-card border border-line bg-card px-3 py-2.5">
+              <UiSkeleton class="h-4 w-1/2" />
+              <div v-for="header in cardHeaders" :key="header.value" class="flex items-center justify-between gap-3">
+                <UiSkeleton class="h-3 w-16" />
+                <UiSkeleton class="h-3" :style="{ width: `${25 + ((row * 17 + header.value.length * 13) % 30)}%` }" />
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <div v-if="cardRange.topPad > 0" :style="{ height: `${cardRange.topPad}px` }" aria-hidden="true" />
+
+        <div
+          v-for="row in visibleCards"
+          :key="`card-${row.id}`"
+          :ref="(el) => setCardEl(row.id, el)"
+          role="treeitem"
+          :tabindex="row.id === tabbableCardId ? 0 : -1"
+          :aria-level="row.depth + 1"
+          :aria-posinset="row.posinset"
+          :aria-setsize="row.setsize"
+          :aria-expanded="row.hasChildren ? row.expanded : undefined"
+          :aria-selected="selectable ? rowSelection(row).checked : undefined"
+          :aria-busy="loadingSet.has(row.id) || undefined"
+          :style="{ height: `${cardHeight}px`, ...cardIndent(row.depth) }"
+          class="rounded-card pb-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          @focus="activeId = row.id"
+          @keydown="onRowKeydown($event, row)"
+        >
+          <!--
+            Проміжок між картками — паддінг УСЕРЕДИНІ фіксованої висоти, а
+            не marginBottom на картці. Марджин додається до cardHeight, і
+            крок списку перестає збігатися з числом, на яке вікно множить
+            індекс: 88px картки плюс 7.5px марджину дають 95.5 замість 96,
+            і на двохстах картках полотно коротшає на сотню пікселів.
+          -->
+          <div
+            class="flex h-full items-start overflow-hidden rounded-card border pr-3 pt-2"
+            :class="[
+              rowSelection(row).checked ? 'border-accent-solid bg-primary-50' : 'border-line bg-card',
+              selectable ? '' : 'pl-1',
+              rowClass?.(row.item),
+            ]"
+          >
+          <!--
+            Прапорець і шеврон ділять ширину, а не накладаються зонами дотику:
+            поки вони стояли впритул, від зони прапорця лишалося 15px.
+          -->
+          <div
+            v-if="selectable"
+            class="flex w-11 shrink-0 justify-center"
+            @pointerdown="pendingShift = $event.shiftKey"
+            @mousedown="onSelectionMousedown"
+          >
+            <UiCheckbox
+              :model-value="rowSelection(row).checked"
+              :indeterminate="rowSelection(row).indeterminate"
+              :disabled="!canSelectId(row.id)"
+              class="w-5"
+              @update:model-value="toggleRow(row, $event)"
+            >
+              <span class="sr-only">{{ rowSelectionLabel(row) }}</span>
+            </UiCheckbox>
+          </div>
+
+          <span
+            v-if="row.hasChildren"
+            class="relative flex h-6 w-8 shrink-0 items-center justify-center text-muted"
+            :class="CARD_CHEVRON_TOUCH"
+            aria-hidden="true"
+            @click.stop="toggle(row)"
+          >
+            <svg
+              v-if="loadingSet.has(row.id)"
+              class="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle class="opacity-30" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" />
+              <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+            </svg>
+            <svg
+              v-else
+              class="h-3.5 w-3.5 transition-transform"
+              :class="row.expanded ? 'rotate-90' : ''"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span v-else class="w-8 shrink-0" aria-hidden="true" />
+
+          <div class="min-w-0 flex-1 overflow-hidden" @click="onRowClick($event, row)">
+            <slot name="mobile-card" :item="row.item" :depth="row.depth">
+              <p class="truncate text-sm font-medium text-ink">
+                <slot
+                  name="label"
+                  :item="row.item"
+                  :depth="row.depth"
+                  :expanded="row.expanded"
+                  :has-children="row.hasChildren"
+                >
+                  {{ displayValue(row.item, treeColumnValue) }}
+                </slot>
+              </p>
+              <dl class="mt-1 space-y-0.5">
+                <div
+                  v-for="header in cardHeaders"
+                  :key="header.value"
+                  class="flex justify-between gap-3 text-xs"
+                >
+                  <!-- Підпис — щонайбільше половина рядка: довга назва колонки
+                       стискала саме значення до трьох крапок. -->
+                  <dt class="max-w-1/2 shrink-0 truncate text-muted">{{ header.text }}</dt>
+                  <dd class="min-w-0 truncate text-right text-ink">
+                    <slot
+                      :name="`cell-${header.value}`"
+                      :item="row.item"
+                      :header="header"
+                      :depth="row.depth"
+                    >
+                      {{ displayValue(row.item, header.value) }}
+                    </slot>
+                  </dd>
+                </div>
+              </dl>
+            </slot>
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="cardRange.bottomPad > 0"
+          :style="{ height: `${cardRange.bottomPad}px` }"
+          aria-hidden="true"
+        />
+      </div>
+
+      <!-- Той самий оверлей оновлення, що над таблицею; пігулка sticky — див.
+           картки UiTable. -->
+      <div
+        v-if="loading && flatRows.length > 0"
+        class="absolute inset-0 flex items-start justify-center rounded-card bg-card/60 pt-6 backdrop-blur-[1px]"
+        aria-hidden="true"
+      >
+        <span class="sticky top-[calc(var(--header-height,0px)+0.75rem)] inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1 text-xs text-muted shadow-card">
+          <svg class="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle class="opacity-30" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" />
             <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
           </svg>
-          <svg
-            v-else
-            class="h-3.5 w-3.5 transition-transform"
-            :class="row.expanded ? 'rotate-90' : ''"
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-          </svg>
+          {{ uiText('Оновлення…') }}
         </span>
-        <span v-else class="w-6 shrink-0" aria-hidden="true" />
-
-        <div class="min-w-0 flex-1 overflow-hidden" @click="onRowClick(row)">
-          <slot name="mobile-card" :item="row.item" :depth="row.depth">
-            <p class="truncate text-sm font-medium text-ink">
-              <slot
-                name="label"
-                :item="row.item"
-                :depth="row.depth"
-                :expanded="row.expanded"
-                :has-children="row.hasChildren"
-              >
-                {{ displayValue(row.item, treeColumnValue) }}
-              </slot>
-            </p>
-            <dl class="mt-1 space-y-0.5">
-              <div
-                v-for="header in visibleHeaders.filter((h) => h.value !== treeColumnValue)"
-                :key="header.value"
-                class="flex justify-between gap-3 text-xs"
-              >
-                <dt class="shrink-0 text-muted">{{ header.text }}</dt>
-                <dd class="min-w-0 truncate text-right text-ink">
-                  <slot
-                    :name="`cell-${header.value}`"
-                    :item="row.item"
-                    :header="header"
-                    :depth="row.depth"
-                  >
-                    {{ displayValue(row.item, header.value) }}
-                  </slot>
-                </dd>
-              </div>
-            </dl>
-          </slot>
-          </div>
-        </div>
       </div>
-
-      <div
-        v-if="cardRange.bottomPad > 0"
-        :style="{ height: `${cardRange.bottomPad}px` }"
-        aria-hidden="true"
-      />
     </div>
   </div>
 </template>

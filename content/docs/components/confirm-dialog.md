@@ -10,6 +10,8 @@ dependsOn:
   - app/composables/useFocusTrap.ts
   - app/composables/useReducedMotion.ts
   - app/composables/useScrollEdges.ts
+  - app/components/ui/UiButton.vue
+  - app/components/ui/UiInput.vue
 status: stable
 order: 21
 ---
@@ -38,10 +40,46 @@ if (name !== null) await rename(name)
 Рендерер `UiConfirmDialog` монтується **рівно один раз**, зазвичай в
 `app.vue` поруч із `UiToaster`.
 
+### Перехід на іншу сторінку
+
+Діалог живе в `app.vue`, тож перехід сам його не закриває: питання про
+запис, якого на екрані вже немає, лишалося б відкритим. `cancelConfirm()`
+закриває його як «скасовано» — `await` отримає `false`, а для `prompt` —
+`null`. Без відкритого діалогу не робить нічого.
+
+```ts
+// app.vue
+const { cancelConfirm } = useConfirm()
+useRouter().afterEach(() => cancelConfirm())
+```
+
 ## API
 
 ::component-api
 ::
+
+Сам `UiConfirmDialog` лише малює вікно. Викликають його через `useConfirm()`.
+
+### useConfirm()
+
+| Метод | Призначення |
+| --- | --- |
+| `confirm(options): Promise<boolean>` | Питання «так/ні». `true` — підтвердили, `false` — скасували або закрили. |
+| `alert(options): Promise<boolean>` | Повідомлення з однією кнопкою. `true` — натиснули її, `false` — закрили інакше. |
+| `prompt(options): Promise<string \| null>` | Запит рядка. `null` — скасували. |
+| `cancelConfirm(): void` | Закриває відкритий діалог як «скасовано». |
+
+Замість об'єкта `confirm` і `alert` приймають рядок — це `message`.
+
+| Опція | Типово | Призначення |
+| --- | --- | --- |
+| `title` | «Підтвердіть дію» | Заголовок вікна. |
+| `message` | — | Текст під заголовком. |
+| `confirmText` | «Підтвердити», в `alert` — «Зрозуміло» | Підпис головної кнопки. Краще дія, ніж «Так»: «Видалити». |
+| `cancelText` | «Скасувати» | Підпис кнопки скасування. |
+| `danger` | `false` | Небезпечний тон головної кнопки; фокус отримує «Скасувати». |
+| `hideCancel` | `false` | Без кнопки скасування. В `alert` увімкнено завжди. |
+| `input` | — | Поле в `prompt`: `label`, `placeholder`, `initialValue`, `required`. З `required` порожнє значення не підтверджується. |
 
 ## Коли використовувати
 
@@ -83,7 +121,8 @@ iframe із sandbox.
 
 Повторний виклик, поки попередній діалог відкритий, закриває перший як
 «скасовано». Інакше його проміс не зарезолвився б ніколи, і `await` на
-ньому завис би назавжди.
+ньому завис би назавжди. Фокус тоді ставиться наново: з «Підтвердити» він
+не опиняється сам собою на «Видалити».
 
 На сервері `confirm`, `alert` і `prompt` одразу відповідають «скасовано»
 (`false` чи `null`): стан модуля спільний для всіх запитів, а проміс, що

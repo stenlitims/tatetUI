@@ -7,7 +7,7 @@ const views = ref<number | null>(1284)
 </script>
 
 <template>
-  <div class="grid max-w-md items-center gap-1 text-sm sm:grid-cols-[8rem_1fr] sm:gap-3">
+  <div class="grid w-full max-w-md items-center gap-1 text-sm sm:grid-cols-[8rem_1fr] sm:gap-3">
     <span class="text-xs text-muted">Автор</span>
     <UiInlineEdit v-model="author" type="text" aria-label="Автор" />
     <span class="text-xs text-muted">Перегляди</span>

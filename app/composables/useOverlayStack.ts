@@ -38,13 +38,15 @@ const isClient = typeof document !== 'undefined'
 
 export const OVERLAY_BASE_Z_INDEX = 1000
 export const OVERLAY_Z_STEP = 10
+/** Звідки починається шкала плаваючих панелей — `fallback` у getOverlayChildZIndex. */
+const FLOATING_BASE_Z_INDEX = 1100
 
 const overlayStack = ref<string[]>([])
 let overlayIdCounter = 0
 
 /**
  * Поведінка шару понад саме місце в стеку. Модальні шари реєструють тут
- * лише onEscape; плаваючі — ще й межі для кліку «повз».
+ * Escape, «назад» і нижню межу z-index; плаваючі — межі для кліку «повз».
  */
 interface LayerEntry {
   floating: boolean
@@ -61,6 +63,12 @@ interface LayerEntry {
   onPointerDownOutside?: (event: PointerEvent) => void
   /** Прямі діти <body> на момент відкриття — усе пізніше є шаром над нами. */
   bodyChildren?: Set<Element>
+  /**
+   * Найменший z-index модального шару: він відкрився поверх поповера чи меню.
+   * Рахується раз, на відкритті: інакше закриття панелі під діалогом
+   * опускало б його посеред роботи.
+   */
+  floor?: number
 }
 
 const layerEntries = new Map<string, LayerEntry>()
@@ -106,11 +114,13 @@ export function useOverlayStack() {
     // Плаваючі панелі мають власну шкалу від 1100 (getOverlayChildZIndex) і
     // в крок модальних не входять: інакше відкрита підказка зсувала б
     // z-index модалки, що відкривається після неї.
-    let modalIndex = 0
-    for (let position = 0; position < index; position += 1) {
-      if (!layerEntries.get(overlayStack.value[position]!)?.floating) modalIndex += 1
+    let zIndex = OVERLAY_BASE_Z_INDEX - OVERLAY_Z_STEP
+    for (const layerId of overlayStack.value.slice(0, index + 1)) {
+      const entry = layerEntries.get(layerId)
+      if (entry?.floating && layerId !== id) continue
+      zIndex = Math.max(zIndex + OVERLAY_Z_STEP, entry?.floor ?? 0)
     }
-    return OVERLAY_BASE_Z_INDEX + modalIndex * OVERLAY_Z_STEP
+    return zIndex
   }
 
   /**
@@ -141,8 +151,8 @@ export function useOverlayStack() {
  * випереджав їх — так поповер закривався цілком, коли людина лише хотіла
  * згорнути список селекта всередині нього.
  *
- * Якщо останній шар не передав onEscape (UiSidebar, UiLightbox мають власні
- * слухачі), нічого не робимо: вони розберуться самі через isTopmost.
+ * Якщо останній шар не передав onEscape, нічого не робимо: він або слухає
+ * Escape сам (через isTopmost), або навмисно на нього не реагує.
  */
 function onDocumentKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
@@ -212,6 +222,23 @@ if (isClient) {
   registry.__uiOverlayListeners = { keydown: onDocumentKeydown, pointerdown: onDocumentPointerDown }
 }
 
+/**
+ * Для `@before-leave`: панель, що згасає, ще в DOM, і другий клік подвійного
+ * натискання повторював дію — «Зберегти» зберігало двічі. Клік саме
+ * поглинаємо: з `inert` чи `pointer-events: none` він провалювався б на
+ * сторінку під панеллю.
+ *
+ * Слухач нативний, а не `@click.capture`: Vue не викликає обробник, доданий
+ * тієї самої мілісекунди, коли подію вже бачив інший його обробник, і тести,
+ * що натискають пункт одразу після відкриття, падали б через раз.
+ */
+export function swallowClicks(panel: Element): void {
+  panel.addEventListener('click', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+  }, true)
+}
+
 /* ------------------------------------------------------------------ */
 /*  Модальний шар                                                      */
 /* ------------------------------------------------------------------ */
@@ -258,11 +285,32 @@ export function useOverlayLayer(id?: string, options: OverlayLayerOptions = {}):
   const layerId = id ?? `overlay-${++overlayIdCounter}`
   const frozenZIndex = ref<number | null>(null)
 
+  /**
+   * Діалог, викликаний із поповера чи меню, лягав під панель, з якої його
+   * відкрили: 1000 проти її 1100. Пасивні панелі не рахуються — підказка й
+   * hover-картка самі зникають, щойно фокус іде в діалог.
+   */
+  const floorAbovePanels = (): number | undefined => {
+    let below = 0
+    let floor: number | undefined
+    for (const id of stack.stack.value) {
+      const entry = layerEntries.get(id)
+      if (!entry?.floating) below = stack.zIndexFor(id)
+      else if (!entry.passive) floor = Math.max(FLOATING_BASE_Z_INDEX, below + 1) + OVERLAY_Z_STEP
+    }
+    return floor
+  }
+
   const activate = () => {
     frozenZIndex.value = null
-    if (isClient && (options.onEscape || options.onBack)) {
-      layerEntries.set(layerId, { floating: false, passive: false, onEscape: options.onEscape, onBack: options.onBack })
-    }
+    if (!isClient || stack.indexOf(layerId) > -1) return
+    layerEntries.set(layerId, {
+      floating: false,
+      passive: false,
+      floor: floorAbovePanels(),
+      onEscape: options.onEscape,
+      onBack: options.onBack,
+    })
     stack.push(layerId)
   }
 

@@ -18,10 +18,10 @@ defineSlots<Record<string, never>>()
  * шукає перевірка.
  */
 const stats = [
-  { value: '74', label: 'компонентів' },
-  { value: '73', label: 'сторінок документації' },
+  { value: '78', label: 'компонентів' },
+  { value: '77', label: 'сторінок документації' },
   { value: '0', label: 'runtime-залежностей', note: 'крім редактора на TipTap' },
-  { value: 'AA', label: 'контраст у двох темах', note: 'перевіряється при кожній збірці' },
+  { value: 'AA', label: 'контраст у двох темах', note: 'перевіряє check:docs' },
 ]
 
 const highlights = ['Vue 3.5 · Nuxt 4', 'Tailwind v3 і v4', 'Світла й темна теми', 'Клавіатура й скрінрідери']
@@ -42,14 +42,14 @@ const revenue = [42, 48, 45, 53, 51, 60, 58, 66, 71, 69, 78, 84]
     <div class="home-hero-grid pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
     <div class="home-hero-glow pointer-events-none absolute inset-x-0 top-0 -z-10 h-[36rem]" aria-hidden="true" />
 
-    <div class="mx-auto grid max-w-6xl items-center gap-14 px-4 pb-16 pt-12 sm:pt-20 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-10 lg:pb-24">
+    <div class="mx-auto grid grid-cols-1 max-w-6xl items-center gap-14 px-4 pb-16 pt-12 sm:pt-20 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-10 lg:pb-24">
       <div class="animate-fade-up">
         <NuxtLink
           to="/docs/roadmap"
-          class="group inline-flex items-center gap-2 rounded-full border border-line bg-card/80 py-1 pl-1 pr-3 text-xs font-medium text-muted shadow-card backdrop-blur transition-colors hover:border-line-strong hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class="group relative inline-flex items-center gap-2 rounded-full border border-line bg-card/80 py-1 pl-1 pr-3 pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:h-12 pointer-coarse:after:w-full pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[''] text-xs font-medium text-muted shadow-card backdrop-blur transition-colors hover:border-line-strong hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span class="rounded-full bg-accent-solid px-2 py-0.5 text-[11px] font-semibold text-accent-contrast">Нове</span>
-          Цикл 3 · десять компонентів із продуктів
+          Цикл 4 · чат і сортування списків
           <svg class="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m9 6 6 6-6 6" />
           </svg>
@@ -98,7 +98,7 @@ const revenue = [42, 48, 45, 53, 51, 60, 58, 66, 71, 69, 78, 84]
         <!-- Картки-супутники лягають на порожні кути основної: праву частину
              шапки й нижній край — жодна не накриває число чи підпис. -->
         <div
-          class="absolute top-0 -right-3 z-20 hidden w-56 rotate-3 animate-fade-up rounded-card border border-line bg-card p-3 shadow-overlay sm:block"
+          class="absolute top-0 -right-3 z-20 hidden w-64 rotate-3 animate-fade-up rounded-card border border-line bg-card p-3 shadow-overlay sm:block"
           style="animation-delay: 160ms"
           aria-hidden="true"
           inert
@@ -192,7 +192,7 @@ const revenue = [42, 48, 45, 53, 51, 60, 58, 66, 71, 69, 78, 84]
           aria-hidden="true"
         >
           Знайти компонент
-          <UiKbd :combo="['Ctrl', 'K']" />
+          <UiKbd :combo="['mod', 'K']" />
         </div>
       </div>
     </div>
@@ -204,7 +204,7 @@ const revenue = [42, 48, 45, 53, 51, 60, 58, 66, 71, 69, 78, 84]
         <div v-for="item in stats" :key="item.label" class="flex flex-col-reverse justify-end gap-1">
           <dt class="text-sm text-muted">
             {{ item.label }}
-            <span v-if="item.note" class="block text-xs opacity-80">{{ item.note }}</span>
+            <span v-if="item.note" class="block text-xs">{{ item.note }}</span>
           </dt>
           <dd class="text-3xl font-semibold tabular-nums tracking-tight text-ink">{{ item.value }}</dd>
         </div>

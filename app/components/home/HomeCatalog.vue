@@ -9,13 +9,14 @@ defineSlots<Record<string, never>>()
  * сайдбару, тож другий рукописний список застарів би першим.
  */
 const META: Record<string, { text: string; icon: string }> = {
-  'Дії': { text: 'Кнопки, чипи й панель масових дій', icon: 'M15 15l6 6M9.5 16a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13z' },
-  'Форми': { text: 'Поля, вибір, дати, оцінка', icon: 'M4 6h16M4 12h10M4 18h7' },
-  'Оверлеї': { text: 'Вікна, панелі, меню, тости, галерея', icon: 'M8 8h12v12H8zM4 16V4h12' },
+  'Дії': { text: 'Кнопки, меню, чипи й масові дії', icon: 'M5 4l14 6.2-6 2.1-2.1 6z' },
+  'Форми': { text: 'Поля, вибір, дати, файли', icon: 'M4 6h16M4 12h10M4 18h7' },
+  'Оверлеї': { text: 'Вікна, панелі, підказки, тости, команди', icon: 'M8 8h12v12H8zM4 16V4h12' },
   'Дані': { text: 'Таблиці, дерева, метрики, стрічки', icon: 'M3 5h18v14H3zM3 10h18M9 10v9' },
+  'Чат': { text: 'Поле повідомлення, стрічка, репліки', icon: 'M4 5h16v11H9l-5 4z' },
   'Структура': { text: 'Навігація, вкладки, панелі, розкладка', icon: 'M3 4h18v16H3zM9 4v16' },
   'Стани': { text: 'Завантаження, порожнеча, прогрес', icon: 'M12 3a9 9 0 1 0 9 9' },
-  'Дрібниці': { text: 'Клавіші, лічильники, копіювання, команди', icon: 'M4 7h4v4H4zM10 7h4v4h-4zM16 7h4v4h-4zM7 13h10v4H7z' },
+  'Дрібниці': { text: 'Клавіші, лічильники, копіювання', icon: 'M4 7h4v4H4zM10 7h4v4h-4zM16 7h4v4h-4zM7 13h10v4H7z' },
   'Контент': { text: 'Типографіка й редактор', icon: 'M5 5h14M5 10h14M5 15h9M5 20h6' },
 }
 
@@ -42,12 +43,12 @@ const pageWord = PAGE_FORMS[new Intl.PluralRules('uk-UA').select(total)]
           <p class="mt-3 text-lg text-muted">
             Кожна сторінка — живий приклад, таблиця API з коду, «коли використовувати»
             і «коли ні», а також список файлів, які треба скопіювати разом.
-            Крапкою позначено нове в третьому циклі.
+            Крапкою позначено нове в четвертому циклі.
           </p>
         </div>
       </div>
 
-      <div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <article
           v-for="group in groups"
           :key="group.title"
@@ -63,11 +64,12 @@ const pageWord = PAGE_FORMS[new Intl.PluralRules('uk-UA').select(total)]
           </div>
           <h3 class="mt-4 text-base font-semibold text-ink">{{ group.title }}</h3>
           <p class="mt-1 text-sm text-muted">{{ group.text }}</p>
-          <ul class="mt-4 flex flex-wrap gap-1.5">
+          <!-- -mx-1.5 гасить внутрішній відступ посилань: текст стоїть під заголовком. -->
+          <ul class="-mx-1.5 mt-3 flex flex-wrap gap-x-1.5 gap-y-0.5">
             <li v-for="item in group.items" :key="item.to">
               <NuxtLink
                 :to="item.to"
-                class="inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-sm text-ink transition-colors hover:bg-hover hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-sm text-ink pointer-coarse:min-h-12 pointer-coarse:text-base transition-colors hover:bg-hover hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {{ item.title }}
                 <span v-if="item.status === 'wip'" class="rounded bg-warning-bg px-1 text-[10px] font-medium text-warning">wip</span>

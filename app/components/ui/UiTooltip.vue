@@ -2,6 +2,7 @@
 import {
   nextTick,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   ref,
   useId,
@@ -10,11 +11,14 @@ import {
 import { useLazyTeleport } from '~/composables/useLazyTeleport'
 import { useFloatingLayer } from '~/composables/useOverlayStack'
 import { computeTooltipPosition } from '~/utils/tooltip'
-import { getOverlayChildZIndex } from '~/utils/overlayPosition'
+import { getOverlayChildZIndex, observePanelSize } from '~/utils/overlayPosition'
 
 const props = withDefaults(
   defineProps<{
-    /** Текст підказки. Для складнішого вмісту є слот `content`. */
+    /**
+     * Текст підказки. Для складнішого вмісту є слот `content`. Без тексту й
+     * без слота підказка не з'являється.
+     */
     content?: string
     /** Звідки з'являється підказка відносно тригера. */
     placement?: 'top' | 'bottom' | 'left' | 'right'
@@ -31,7 +35,7 @@ const props = withDefaults(
   { content: undefined, placement: 'top', delay: 200, closeDelay: 100, disabled: false },
 )
 
-defineSlots<{
+const slots = defineSlots<{
   /**
    * Тригер. Отримує `describedBy` — ПРОКИНЬТЕ його на інтерактивний
    * елемент усередині, інакше скрінрідер не зв'яже підказку з елементом.
@@ -56,7 +60,7 @@ const style = ref<Record<string, string>>({})
 const tooltipId = `${useId()}-tooltip`
 const describedBy = ref<string | undefined>(undefined)
 // Teleport — з першим відкриттям, без повторного рендеру після монтування.
-const teleportReady = useLazyTeleport(() => visible.value)
+const teleportReady = useLazyTeleport(() => visible.value, () => hide())
 
 let showTimer: ReturnType<typeof setTimeout> | undefined
 let hideTimer: ReturnType<typeof setTimeout> | undefined
@@ -78,6 +82,11 @@ const layer = useFloatingLayer({
   passive: true,
 })
 
+/** Без тексту показувати нічого: лишалася порожня темна пляма біля тригера. */
+function isInactive() {
+  return props.disabled || (!props.content && !slots.content)
+}
+
 function clearTimers() {
   if (showTimer) clearTimeout(showTimer)
   if (hideTimer) clearTimeout(hideTimer)
@@ -87,7 +96,7 @@ function clearTimers() {
 
 function show() {
   clearTimers()
-  if (props.disabled) return
+  if (isInactive()) return
   if (!visible.value) {
     visible.value = true
     layer.activate()
@@ -170,7 +179,7 @@ function onTriggerEnter() {
     clearTimeout(hideTimer)
     hideTimer = undefined
   }
-  if (props.disabled || visible.value || showTimer) return
+  if (isInactive() || visible.value || showTimer) return
   showTimer = setTimeout(show, props.delay)
 }
 
@@ -216,7 +225,7 @@ function onTooltipLeave() {
  * вистрибувала б на кожне натискання.
  */
 function onFocusIn(event: FocusEvent) {
-  if (props.disabled) return
+  if (isInactive()) return
   const target = event.target
   if (!(target instanceof Element)) return
   let fromKeyboard = true
@@ -242,7 +251,7 @@ function onPointerDown(event: PointerEvent) {
   clearTouchTimers()
   shownByTouch = false
   hide()
-  if (event.pointerType !== 'touch' || props.disabled) return
+  if (event.pointerType !== 'touch' || isInactive()) return
   longPressTimer = setTimeout(() => {
     longPressTimer = undefined
     shownByTouch = true
@@ -287,22 +296,37 @@ function listenWindow(on: boolean) {
 }
 watch(visible, listenWindow)
 
-watch(
-  () => props.disabled,
-  (disabled) => {
-    if (disabled) hide()
-  },
-)
+watch(isInactive, (inactive) => {
+  if (inactive) hide()
+})
+
+// Перерахунок, коли панель нарешті має реальні габарити — і коли текст
+// змінився вже показаним («Скопійовано»): підказка росла на власний тригер.
+let stopPanelSize: (() => void) | null = null
+watch(tooltipEl, (el) => {
+  stopPanelSize?.()
+  stopPanelSize = el ? observePanelSize(el, updatePosition) : null
+  if (el) void nextTick(updatePosition)
+})
+
+// Не @click.capture: подію, яку вже бачив один обробник Vue, наступний,
+// повішений у ту саму мілісекунду, пропускає. Клік одразу після монтування
+// не доходив би до кнопки споживача.
+onMounted(() => wrapperEl.value?.addEventListener('click', onClickCapture, true))
+
+// Клік по посиланню раніше за затримку показу: на сторінці під KeepAlive
+// підказка з'явилася б уже після переходу.
+onDeactivated(() => {
+  clearTouchTimers()
+  clearTimers()
+})
 
 onBeforeUnmount(() => {
+  wrapperEl.value?.removeEventListener('click', onClickCapture, true)
   clearTouchTimers()
   hide()
   listenWindow(false)
-})
-
-// Перерахунок, коли панель нарешті має реальні габарити.
-watch(tooltipEl, (el) => {
-  if (el) void nextTick(updatePosition)
+  stopPanelSize?.()
 })
 </script>
 
@@ -319,7 +343,6 @@ watch(tooltipEl, (el) => {
     @pointerdown="onPointerDown"
     @pointerup="onTouchEnd"
     @pointercancel="onTouchEnd"
-    @click.capture="onClickCapture"
     @contextmenu="onContextMenu"
   >
     <slot :described-by="describedBy" />
@@ -340,7 +363,7 @@ watch(tooltipEl, (el) => {
           :id="tooltipId"
           ref="tooltipEl"
           role="tooltip"
-          class="fixed max-w-64 rounded-control bg-ink px-2.5 py-1.5 text-xs leading-snug text-main shadow-overlay"
+          class="fixed w-max max-w-64 rounded-control bg-ink px-2.5 py-1.5 text-xs leading-snug wrap-anywhere text-main shadow-overlay forced-colors:border"
           :class="ORIGIN[placement]"
           :style="style"
           @mouseenter="onTooltipEnter"

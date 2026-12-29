@@ -52,6 +52,8 @@ function imports(source: string, path: string): string[] {
 /** Resolve the complete import graph, plus non-imported dependencies declared in docs. */
 export async function collectFiles(root: string, seeds: string[], extra: Map<string, string[]> = new Map()) {
   const sources = new Map<string, string>()
+  /** Локальні імпорти самого файлу, без транзитивних. */
+  const direct = new Map<string, string[]>()
   const packages = new Set<string>()
   const integration = new Set<string>()
   const pending = [...seeds]
@@ -61,6 +63,7 @@ export async function collectFiles(root: string, seeds: string[], extra: Map<str
     if (sources.has(path)) continue
     const source = await readFile(join(root, path), 'utf8')
     sources.set(path, source)
+    direct.set(path, [])
     pending.push(...(extra.get(path) ?? []))
     for (const specifier of imports(source, path)) {
       if (specifier.startsWith('#')) {
@@ -85,9 +88,10 @@ export async function collectFiles(root: string, seeds: string[], extra: Map<str
       }
       if (!resolved) throw new Error(`Cannot resolve ${specifier} from ${path}`)
       pending.push(resolved)
+      direct.get(path)!.push(resolved)
     }
   }
-  return { sources: new Map([...sources].sort(([a], [b]) => a.localeCompare(b))), packages, integration: [...integration].sort() }
+  return { sources: new Map([...sources].sort(([a], [b]) => a.localeCompare(b))), direct, packages, integration: [...integration].sort() }
 }
 
 /** Static assets: usable on any host, without a live Nitro server or Git access. */

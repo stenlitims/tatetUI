@@ -1,18 +1,23 @@
 <script setup lang="ts">
+import { uiText } from '~/composables/useUiText'
 import {
   computed,
   nextTick,
+  onActivated,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   ref,
-  shallowRef,
   useId,
   watch,
 } from 'vue'
+import { useLazyTeleport } from '~/composables/useLazyTeleport'
 import { useOverlayLayer } from '~/composables/useOverlayStack'
 import { useScrollLock } from '~/composables/useScrollLock'
 import { useFocusTrap } from '~/composables/useFocusTrap'
 import { readDurationToken, useReducedMotion } from '~/composables/useReducedMotion'
+import { createTextMatcher, isImeKey } from '~/utils/listSearch'
+import { createPointerMoved } from '~/utils/pointerMoved'
 import { fieldClass } from '~/utils/uiFieldStyles'
 import UiKbd from '~/components/ui/UiKbd.vue'
 
@@ -50,6 +55,11 @@ const props = withDefaults(
     emptyText?: string
     /** Глобальний Ctrl+K / Cmd+K відкриває палітру. */
     hotkey?: boolean
+    /**
+     * Шукає сервер: палітра показує `groups` як є, без локального фільтра за
+     * назвою, а набраний запит приходить у події `search`.
+     */
+    serverSearch?: boolean
   }>(),
   {
     modelValue: false,
@@ -87,29 +97,48 @@ const panelEl = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLInputElement | null>(null)
 
 const query = ref('')
-const activeIndex = ref(0)
-const teleportReady = shallowRef(false)
+// Teleport — з першим відкриттям, без повторного рендеру після монтування.
+const teleportReady = useLazyTeleport(() => props.modelValue, closePalette)
+const pointerMoved = createPointerMoved()
 
 /* ------------------------------------------------------------------ */
 /*  Фільтр і плоский список збігів                                    */
 /* ------------------------------------------------------------------ */
 
+interface PaletteMatch {
+  item: CommandItem
+  group: CommandGroup
+}
+
 /*
- * Фільтр по label: includes, case-insensitive — свідомо без нечіткого
+ * Фільтр по label: «містить», без регістру — свідомо без нечіткого
  * пошуку й залежностей. Навігація ↑↓ працює по ПЛОСКОМУ масиву збігів,
  * а не по дереву груп: заголовки груп не фокусуються, а індекс підсвіченого
  * рядка не залежить від того, у скількох групах він лежить.
  */
-const matches = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  const out: { item: CommandItem; group: CommandGroup }[] = []
-  for (const group of props.groups) {
-    for (const item of group.items) {
-      if (!q || item.label.toLowerCase().includes(q)) out.push({ item, group })
-    }
-  }
-  return out
+const matches = computed<PaletteMatch[]>(() => {
+  const matchesQuery = createTextMatcher(props.serverSearch ? '' : query.value)
+  return props.groups.flatMap((group) =>
+    group.items.filter((item) => matchesQuery(item.label)).map((item) => ({ item, group })),
+  )
 })
+
+/*
+ * Підсвічену команду пам'ятаємо за id, а не за номером рядка: `groups` можуть
+ * оновитися, поки палітра відкрита (відповідь сервера, живий список
+ * «недавніх»), і на тому самому номері стояла вже інша команда — Enter
+ * виконував її. null — ще нічого не обирали, активний перший рядок.
+ */
+const activeKey = ref<string | null>(null)
+const matchKey = (match: PaletteMatch) => `${match.group.id}/${match.item.id}`
+const activeIndex = computed(() =>
+  Math.max(0, matches.value.findIndex((match) => matchKey(match) === activeKey.value)),
+)
+
+function activate(index: number) {
+  const match = matches.value[index]
+  if (match) activeKey.value = matchKey(match)
+}
 
 /*
  * Рядки для рендера: ті самі збіги, але з заголовками груп між ними і з
@@ -135,10 +164,6 @@ const rows = computed<PaletteRow[]>(() => {
     }
   }
   return out
-})
-
-watch(matches, () => {
-  activeIndex.value = 0
 })
 
 /*
@@ -172,14 +197,18 @@ const transitionDuration = computed(() =>
     : { enter: readDurationToken('--duration-base', 180), leave: readDurationToken('--duration-fast', 120) },
 )
 
+/** Сторінку сховав `<KeepAlive>`: її палітра не блокує чужу прокрутку і не ловить ⌘K. */
+let isPageHidden = false
+
 async function handleOpen() {
+  if (isPageHidden) return
   if (query.value) {
     query.value = ''
     // Запит скинуто — споживач з асинхронним пошуком мусить про це дізнатися,
     // інакше під порожнім полем лишилися б результати старого запиту.
     emit('search', '')
   }
-  activeIndex.value = 0
+  activeKey.value = null
   layer.activate()
   scrollLock.lock()
   await nextTick()
@@ -219,49 +248,44 @@ function closePalette() {
 /*  Вибір і клавіатура                                                */
 /* ------------------------------------------------------------------ */
 
-function selectActive() {
-  const active = matches.value[activeIndex.value]
-  if (!active) return
-  emit('select', { groupId: active.group.id, item: active.item.id })
-  closePalette()
-}
-
 function selectAt(index: number) {
   const match = matches.value[index]
   if (!match) return
-  activeIndex.value = index
   emit('select', { groupId: match.group.id, item: match.item.id })
   closePalette()
 }
 
 function onSearch(event: Event) {
   query.value = (event.target as HTMLInputElement).value
+  // Новий запит — новий список: підсвічено знову перший рядок.
+  activeKey.value = null
   emit('search', query.value)
 }
 
 function onPanelKeydown(event: KeyboardEvent) {
+  if (isImeKey(event)) return
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     const total = matches.value.length
     if (total === 0) return
     event.preventDefault()
     const step = event.key === 'ArrowDown' ? 1 : -1
     // Циклічна навігація: після останнього рядка — знову перший.
-    activeIndex.value = (activeIndex.value + step + total) % total
+    activate((activeIndex.value + step + total) % total)
     return
   }
   if (event.key === 'Enter') {
     event.preventDefault()
-    selectActive()
+    selectAt(activeIndex.value)
   }
 }
 
 /**
- * pointermove, а не mouseenter: коли стрілки прокручують список під
- * нерухомим курсором, браузер шле mouseenter рядку, що заїхав під нього, —
- * і підсвітка стрибала б назад під мишу посеред навігації з клавіатури.
+ * Клік по заголовку групи чи рядку підказок забирав фокус із поля в <body>, і
+ * стрілки з Enter переставали працювати. Виняток — поля в слотах споживача.
  */
-function onRowPointerMove(index: number) {
-  if (activeIndex.value !== index) activeIndex.value = index
+function onPanelMouseDown(event: MouseEvent) {
+  const target = event.target as Element
+  if (!target.closest('input, textarea, select, [contenteditable]')) event.preventDefault()
 }
 
 /* ------------------------------------------------------------------ */
@@ -290,7 +314,7 @@ function isPaletteHotkey(event: KeyboardEvent) {
 }
 
 function onHotkey(event: KeyboardEvent) {
-  if (!props.hotkey || !isPaletteHotkey(event)) return
+  if (isPageHidden || !props.hotkey || !isPaletteHotkey(event)) return
 
   const active = document.activeElement
   if (
@@ -312,8 +336,8 @@ function onHotkey(event: KeyboardEvent) {
 
 /*
  * Той самий захист, що в UiModal: закриваємо лише коли натискання ПОЧАЛОСЯ
- * на фоні. Виділення тексту зі списку з відпусканням мишки над фоном інакше
- * закривало б палітру разом із набраним запитом.
+ * на фоні. Виділення набраного запиту з відпусканням мишки над фоном інакше
+ * закривало б палітру разом із ним.
  */
 let pressedOnBackdrop = false
 
@@ -329,8 +353,17 @@ function onRootClick(event: MouseEvent) {
 }
 
 onMounted(() => {
-  teleportReady.value = true
   document.addEventListener('keydown', onHotkey)
+  if (props.modelValue) void handleOpen()
+})
+
+onDeactivated(() => {
+  isPageHidden = true
+  handleClose()
+})
+
+onActivated(() => {
+  isPageHidden = false
   if (props.modelValue) void handleOpen()
 })
 
@@ -364,7 +397,8 @@ onBeforeUnmount(() => {
           role="dialog"
           aria-modal="true"
           tabindex="-1"
-          :aria-label="placeholder"
+          :aria-label="uiText(placeholder)"
+          @mousedown="onPanelMouseDown"
         >
           <div class="border-b border-line p-2">
             <!-- Палітра — передусім поле пошуку, тож fieldClass('md') дає
@@ -378,7 +412,7 @@ onBeforeUnmount(() => {
               :aria-controls="listboxId"
               aria-autocomplete="list"
               :aria-activedescendant="matches.length ? optionId(activeIndex) : undefined"
-              :placeholder="placeholder"
+              :placeholder="uiText(placeholder)"
               :class="fieldClass('md')"
               @input="onSearch"
               @keydown="onPanelKeydown"
@@ -388,6 +422,7 @@ onBeforeUnmount(() => {
           <div
             :id="listboxId"
             role="listbox"
+            :aria-label="uiText('Результати пошуку')"
             class="scrollbar-thin max-h-80 overflow-y-auto overscroll-contain p-1.5"
           >
             <template v-if="matches.length > 0">
@@ -410,8 +445,8 @@ onBeforeUnmount(() => {
                   role="option"
                   :aria-selected="row.index === activeIndex"
                   class="flex cursor-pointer items-center justify-between gap-3 rounded-control px-2.5 py-3 text-base transition-colors md:py-2 md:text-sm"
-                  :class="row.index === activeIndex ? 'bg-primary-50 text-accent' : 'text-ink hover:bg-hover'"
-                  @pointermove="onRowPointerMove(row.index!)"
+                  :class="row.index === activeIndex ? 'bg-primary-50 text-accent forced-colors:[outline:2px_solid_Highlight] forced-colors:[outline-offset:-2px]' : 'text-ink hover:bg-hover'"
+                  @pointermove="pointerMoved($event) && activate(row.index!)"
                   @click="selectAt(row.index!)"
                 >
                   <slot
@@ -430,7 +465,7 @@ onBeforeUnmount(() => {
             </template>
 
             <div v-else class="px-3 py-6 text-center text-sm text-muted">
-              <slot name="empty">{{ emptyText }}</slot>
+              <slot name="empty">{{ uiText(emptyText) }}</slot>
             </div>
           </div>
 
@@ -441,9 +476,9 @@ onBeforeUnmount(() => {
             class="hidden items-center gap-4 border-t border-line bg-subtle px-3 py-2 text-xs text-muted pointer-fine:flex"
             aria-hidden="true"
           >
-            <span class="flex items-center gap-1"><UiKbd combo="ArrowUp" /><UiKbd combo="ArrowDown" /> навігація</span>
-            <span class="flex items-center gap-1"><UiKbd combo="Enter" /> обрати</span>
-            <span class="ml-auto flex items-center gap-1"><UiKbd combo="Escape" /> закрити</span>
+            <span class="flex items-center gap-1"><UiKbd combo="ArrowUp" /><UiKbd combo="ArrowDown" /> {{ uiText('навігація') }}</span>
+            <span class="flex items-center gap-1"><UiKbd combo="Enter" /> {{ uiText('обрати') }}</span>
+            <span class="ml-auto flex items-center gap-1"><UiKbd combo="Escape" /> {{ uiText('закрити') }}</span>
           </div>
         </div>
       </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, uiText } from '~/composables/useUiText'
 import { computed, nextTick, onBeforeUpdate, shallowRef, useId } from 'vue'
 import { errorTextClass, helperTextClass, labelClass } from '~/utils/uiFieldStyles'
 
@@ -113,13 +114,14 @@ const value = computed(() => {
   return Math.min(raw, maxStars.value)
 })
 
-const numberFormat = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 })
-const pluralRules = new Intl.PluralRules('uk-UA')
-const REVIEW_FORMS: Record<string, string> = {
-  one: 'відгук',
-  few: 'відгуки',
-  many: 'відгуків',
-  other: 'відгуку',
+const numberFormat = computed(() => new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 1 }))
+const pluralRules = computed(() => new Intl.PluralRules(uiLocale()))
+// zero і two є в арабській чи валлійській, але не в українській: туди йде other.
+const REVIEW_FORMS: { other: string } & Partial<Record<Intl.LDMLPluralRule, string>> = {
+  one: '{count} відгук',
+  few: '{count} відгуки',
+  many: '{count} відгуків',
+  other: '{count} відгуку',
 }
 
 /* ------------------------------------------------------------------ */
@@ -144,10 +146,12 @@ const caption = computed(() => {
 
 const readonlyName = computed(() => {
   const base = value.value == null
-    ? 'Ще немає оцінок'
-    : `Оцінка ${numberFormat.format(value.value)} з ${maxStars.value}`
+    ? uiText('Ще немає оцінок')
+    : uiText('Оцінка {value} з {total}', { value: numberFormat.value.format(value.value), total: maxStars.value })
   if (props.count == null) return base
-  return `${base}, ${props.count} ${REVIEW_FORMS[pluralRules.select(props.count)]}`
+  return `${base}, ${uiText(REVIEW_FORMS[pluralRules.value.select(props.count)] ?? REVIEW_FORMS.other, {
+    count: numberFormat.value.format(props.count),
+  })}`
 })
 
 /* ------------------------------------------------------------------ */
@@ -167,13 +171,21 @@ const tabStop = computed(() => Math.max(1, Math.round(value.value ?? 1)))
 
 function radioName(star: number): string {
   const meaning = props.labels?.[star - 1]
-  return meaning ? `${star} з ${maxStars.value}: ${meaning}` : `${star} з ${maxStars.value}`
+  const position = uiText('{current} з {total}', { current: star, total: maxStars.value })
+  return meaning ? `${position}: ${meaning}` : position
 }
 
 function commit(next: number | null) {
   if (!interactive.value || next === value.value) return
   emit('update:modelValue', next)
   emit('change', next)
+  // Клік уже позначив радіо в самому DOM. Якщо батько відмовив, Vue різниці не
+  // бачить, і повторний клік по тій самій зірці не давав події.
+  void nextTick(() => {
+    inputs.value.forEach((input, index) => {
+      if (input) input.checked = value.value === index + 1
+    })
+  })
 }
 
 /*
@@ -188,6 +200,9 @@ function onLabelClick(event: MouseEvent, star: number) {
   if (props.clearable && star === value.value) {
     event.preventDefault()
     commit(null)
+    // Курсор ще над зіркою: без цього вона лишалася золотою, ніби нічого не
+    // сталося.
+    hoverValue.value = null
   }
 }
 
@@ -199,6 +214,8 @@ function onLabelClick(event: MouseEvent, star: number) {
  */
 function onKeydown(event: KeyboardEvent, star: number) {
   if (!interactive.value) return
+  // Alt+← чи Cmd+← — це «Назад» браузера: оцінку вони міняти не мають.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   const current = value.value ?? 0
   let next: number | null | undefined
   if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = Math.min(maxStars.value, Math.round(current) + 1)
@@ -229,6 +246,11 @@ function onPointerEnter(event: PointerEvent, star: number) {
 }
 
 const describedBy = computed(() => (props.error ? errorId : props.hint ? hintId : undefined))
+
+defineExpose({
+  /** Ставить фокус на поточну оцінку, а якщо її немає — на першу зірку. */
+  focus: () => inputs.value[tabStop.value - 1]?.focus(),
+})
 </script>
 
 <template>
@@ -264,28 +286,35 @@ const describedBy = computed(() => (props.error ? errorId : props.hint ? hintId 
     <span v-if="showValue && value != null" class="font-semibold tabular-nums text-ink" aria-hidden="true">
       {{ numberFormat.format(value) }}
     </span>
-    <span v-if="count != null" class="tabular-nums text-muted" aria-hidden="true">({{ count }})</span>
+    <span v-if="count != null" class="tabular-nums text-muted" aria-hidden="true">({{ numberFormat.format(count) }})</span>
   </span>
 
-  <fieldset v-else :id="groupId" :disabled="disabled" class="min-w-0" :aria-describedby="describedBy">
+  <!-- role="radiogroup" — на самому fieldset, як в UiRadioGroup: дві вкладені
+       групи скрінрідер оголошував би двічі з однією назвою. -->
+  <fieldset
+    v-else
+    :id="groupId"
+    role="radiogroup"
+    :disabled="disabled"
+    class="min-w-0"
+    :aria-labelledby="label ? labelId : undefined"
+    :aria-label="label ? undefined : ariaLabel ?? uiText('Оцінка')"
+    :aria-describedby="describedBy"
+    :aria-invalid="!!error || undefined"
+    :aria-required="required || undefined"
+  >
     <legend v-if="label" :id="labelId" :class="labelClass">
       {{ label }}<span v-if="required" class="text-danger" aria-hidden="true"> *</span>
     </legend>
 
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <div
-        role="radiogroup"
-        class="inline-flex items-center"
-        :aria-labelledby="label ? labelId : undefined"
-        :aria-label="label ? undefined : ariaLabel ?? 'Оцінка'"
-        :aria-invalid="!!error || undefined"
-        :aria-required="required || undefined"
-        @pointerleave="hoverValue = null"
-      >
+      <!-- На дотику зона зірки ширша за саму зірку: від'ємний відступ лишає
+           першу рівно під підписом. -->
+      <div class="inline-flex flex-wrap items-center pointer-coarse:-ml-3" @pointerleave="hoverValue = null">
         <label
           v-for="star in stars"
           :key="star"
-          class="group relative flex items-center justify-center p-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          class="group relative flex items-center justify-center p-0.5 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
           :class="interactive ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'"
           @click="onLabelClick($event, star)"
           @pointerenter="onPointerEnter($event, star)"

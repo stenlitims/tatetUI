@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiButton from '~/components/ui/UiButton.vue'
 import UiFormField from '~/components/ui/UiFormField.vue'
 import UiToggleGroup from '~/components/ui/UiToggleGroup.vue'
 import { fieldClass } from '~/utils/uiFieldStyles'
@@ -35,9 +36,7 @@ const color = shallowRef('#2563eb')
     <!-- Сторонній чи нативний контрол: id і describedBy — зі слота. -->
     <UiFormField label="Колір бренду" hint="Використовується для кнопок і посилань" :error="color === '#ffffff' ? 'Білий не читається на білому тлі' : undefined">
       <template #label-aside>
-        <button type="button" class="rounded-control text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring" @click="color = '#2563eb'">
-          Скинути
-        </button>
+        <UiButton variant="link" size="sm" @click="color = '#2563eb'">Скинути</UiButton>
       </template>
       <template #default="{ id, describedBy, invalid }">
         <div class="flex items-center gap-2">

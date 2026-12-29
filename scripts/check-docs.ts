@@ -11,6 +11,11 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { collectFiles } from '../build/component-registry'
+import { readSurface } from '../build/component-surface'
+import { findUnknownApi, readExamples } from './examples'
+import { findMissingImports, readStandardGlobals } from './missing-imports'
+import { findUntranslated } from './untranslated'
 
 const ROOT = new URL('..', import.meta.url).pathname
 const CONTENT_DIR = join(ROOT, 'content/docs')
@@ -36,6 +41,17 @@ const REQUIRED_HEADINGS = ['## API', '## Коли використовувати
  * «немає сторінки» і «забули сторінку» інакше виглядають однаково.
  */
 const UNDOCUMENTED = ['UiLoadingDots']
+
+/**
+ * Набори підписів, які загортає в `uiText()` не той файл, де їх оголошено.
+ * Решта підписів бібліотеки загортається поруч із собою.
+ */
+const TRANSLATED_AT_USE: Record<string, string[]> = {
+  // useRteLabels/provideRteLabels перекладають увесь набір одразу.
+  'app/components/ui/rich-text-editor/labels.ts': ['RTE_LABELS_UK'],
+  // UiDateRangePicker перекладає підпис пресету під час показу.
+  'app/utils/calendar.ts': ['defaultDateRangePresets'],
+}
 
 /**
  * Props, опис яких не додає нічого понад назву.
@@ -240,6 +256,24 @@ async function main() {
       }
     }
 
+    // 4a. …і відповідати імпортам. README велить копіювати саме цей перелік:
+    // пропущений файл — це «не знайдено модуль» у чужому проєкті, а зайвий —
+    // код, який туди потрапляє без потреби. Компонент без імпорту зайвим не
+    // вважається: UiProse стоїть біля редактора як пара для показу тексту.
+    if (component && componentExists) {
+      const listed = (fm.dependsOn as string[] | undefined) ?? []
+      const path = `app/components/ui/${component}.vue`
+      const { sources, direct } = await collectFiles(ROOT, [path])
+      for (const file of direct.get(path) ?? []) {
+        if (!listed.includes(file)) fail(rel, `dependsOn: бракує "${file}", який імпортує ${component}`)
+      }
+      for (const file of listed) {
+        if (file.endsWith('.ts') && !sources.has(file)) {
+          fail(rel, `dependsOn: "${file}" зайвий — ${component} його не імпортує навіть через інші файли`)
+        }
+      }
+    }
+
     // 5. Обов'язкові заголовки на сторінках компонентів
     if (componentExists) {
       for (const heading of REQUIRED_HEADINGS) {
@@ -321,6 +355,15 @@ async function main() {
     const raw = await readFile(join(UI_DIR, name), 'utf8')
     const source = raw.replace(/<!--[^]*?-->/g, '').replace(/\/\*[^]*?\*\//g, '')
     const where = `app/components/ui/${name}`
+
+    /*
+     * Виклик функції в НАЗВІ атрибута. Автозаміна під uiText() лишила
+     * `:uiText(placeholder)="…"` у чотирьох місцях: Vue слухняно ставив
+     * атрибут із такою назвою, а placeholder у UiCombobox і пошуку
+     * UiMultiSelect просто зник — без жодної помилки збірки чи типів.
+     */
+    const brokenAttribute = source.match(/\s(:[\w-]+\([^)=\s]*\))=/)
+    if (brokenAttribute) fail(where, `зламана назва атрибута "${brokenAttribute[1]}" — виклик функції стоїть зліва від "="`)
 
     if (/\bdark:/.test(source)) fail(where, 'заборонено dark: — використайте semantic token')
     const rawColor = source.match(/\b(?:bg|text)-(?:white|black)\b/)
@@ -416,6 +459,14 @@ async function main() {
     }
   }
 
+  // Назви компонентів англійські, а шукають їх українською: без синонімів
+  // запит «тултип» чи «модалка» не знаходить нічого.
+  for (const [, route, rest] of navSource.matchAll(/to: '(\/docs\/components\/[^']+)'([^}]*)\}/g)) {
+    if (!/aliases: '[^']+'/.test(rest!)) {
+      fail('app/config/docsNav.ts', `"${route}" без aliases — українською її не знайти`)
+    }
+  }
+
   /* ---------------------------------------------------------------- */
   /*  8. Токени: hex і rgb-триплет мають описувати той самий колір     */
   /* ---------------------------------------------------------------- */
@@ -455,6 +506,33 @@ async function main() {
           `${theme}: контраст ${prefix}-solid/${prefix}-contrast = ${ratio.toFixed(2)}:1, потрібно ≥4.5:1`,
         )
       }
+    }
+  }
+
+  /*
+   * Рамка невибраної галочки, радіо й трек вимкненого перемикача — єдина
+   * ознака того, що контрол узагалі є. WCAG 1.4.11 просить 3:1 до тла, а тло
+   * в бібліотеці буває різне: рядок таблиці під курсором світліший за картку.
+   */
+  for (const [theme, block] of [
+    ['light', tokensSource.match(/:root\s*\{([^]*?)\n\}/)?.[1] ?? ''],
+    ['dark', tokensSource.match(/\.dark\s*\{([^]*?)\n\}/)?.[1] ?? ''],
+  ] as const) {
+    const control = hexColor(block, 'line-control')
+    for (const surface of ['bg-main', 'bg-card', 'bg-input', 'bg-dropdown', 'bg-hover', 'bg-subtle', 'brand-50']) {
+      const color = hexColor(block, surface)
+      const ratio = control && color ? contrast(control, color) : 0
+      if (ratio < 3) {
+        fail('app/assets/css/tokens.css', `${theme}: контраст line-control/${surface} = ${ratio.toFixed(2)}:1, потрібно ≥3:1`)
+      }
+    }
+
+    // Бігунок світліший за підкладку в ОБОХ темах: темніший виглядає
+    // заглибленим, і вибраний сегмент читається як вимкнений.
+    const thumb = hexColor(block, 'bg-thumb')
+    const track = hexColor(block, 'bg-hover')
+    if (!thumb || !track || luminance(thumb) <= luminance(track)) {
+      fail('app/assets/css/tokens.css', `${theme}: bg-thumb має бути світлішим за bg-hover`)
     }
   }
 
@@ -507,7 +585,24 @@ async function main() {
   }
 
   /* ---------------------------------------------------------------- */
-  /*  8a. Числа в статистиці на головній — справжні                    */
+  /*  8а. Конфіг v3 на сторінці токенів реєструє КОЖЕН колір           */
+  /* ---------------------------------------------------------------- */
+
+  /*
+   * Рукописний конфіг для Tailwind v3 знав 8 кольорів із 44: bg-input,
+   * bg-primary-50, text-danger на v3 не генерували нічого, а сторінка
+   * обіцяла, що компонент «компілюється без змін».
+   */
+  const tokensPage = await readFile(join(CONTENT_DIR, 'foundations/tokens.md'), 'utf8')
+  for (const [, name, variable] of themeSource.matchAll(/--color-([\w-]+): var\(--([\w-]+)\);/g)) {
+    const key = name!.includes('-') ? `'${name}'` : name
+    if (!tokensPage.includes(`${key}: withOpacity('--${variable}-rgb')`)) {
+      fail('content/docs/foundations/tokens.md', `у конфігу v3 немає кольору ${name} — на v3 утиліта з ним не згенерується`)
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  8б. Числа в статистиці на головній — справжні                    */
   /* ---------------------------------------------------------------- */
 
   /*
@@ -608,6 +703,23 @@ async function main() {
       if (char === '{') {
         const selector = buffer.trim()
         selectorsChecked += 1
+        /*
+         * Стилі статті не мають діставатись демо. Правило з пробілом замість
+         * `>` чіпляє заголовок чи абзац УСЕРЕДИНІ компонента, і сторінка
+         * показує не те, що людина отримає в себе: UiPageHeader стояв на
+         * 56px нижче за крихти. Дозволено або `>`, або явне виключення сцени.
+         */
+        if (name === 'docs-prose.css') {
+          for (const part of selector.split(',')) {
+            if (/\.docs-prose\s+(?!>)/.test(part) && !part.includes('[data-demo]')) {
+              fail(
+                `${where}:${selectorLine}`,
+                `"${part.trim()}" дістане й розмітку всередині демо — пишіть .docs-prose > … або :not([data-demo] *)`,
+              )
+            }
+          }
+        }
+
         if (/[\u0400-\u04FF]/.test(selector) || selector.includes('*/')) {
           fail(
             `${where}:${selectorLine}`,
@@ -624,6 +736,69 @@ async function main() {
       } else {
         buffer += char
       }
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  13. Підписи бібліотеки мають проходити через uiText()           */
+  /* ---------------------------------------------------------------- */
+
+  const { sources } = await collectFiles(ROOT, uiFiles.map((name) => `app/components/ui/${name}`))
+  for (const [path, source] of sources) {
+    if (!/\.(vue|ts)$/.test(path)) continue
+    for (const { line, text } of findUntranslated(source, path, TRANSLATED_AT_USE[path])) {
+      fail(`${path}:${line}`, `підпис «${text}» не проходить через uiText() — його не перекласти`)
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  14. Бібліотека й демо не спираються на автоімпорт Nuxt          */
+  /* ---------------------------------------------------------------- */
+
+  const globals = await readStandardGlobals()
+  const demos = await Promise.all(
+    demoFiles.map(async (file) => [relative(ROOT, file), await readFile(file, 'utf8')] as const),
+  )
+  for (const [path, source] of [...sources, ...demos]) {
+    if (!/\.(vue|ts)$/.test(path)) continue
+    for (const { line, name } of findMissingImports(source, path, globals)) {
+      fail(`${path}:${line}`, `«${name}» ніде не імпортовано — поза Nuxt файл не працюватиме`)
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  15. Таблиця API повна, а приклади показують лише те, що є       */
+  /* ---------------------------------------------------------------- */
+
+  const uiSources = [...sources].filter(([path]) => /\/Ui\w+\.vue$/.test(path))
+  const surfaces = new Map(uiSources.map(([path, source]) => [path.split('/').at(-1)!.slice(0, -'.vue'.length), readSurface(source)]))
+
+  // Псевдонім у defineProps — це «FieldSize» у колонці «Тип» замість 'sm' | 'md' | 'lg'.
+  const unions = new Set(
+    [...sources.values()].flatMap((source) => [...source.matchAll(/^\s*(?:export )?type (\w+) =\s*\|?\s*'[^']*'\s*\|/gm)].map((match) => match[1]!)),
+  )
+  for (const [component, { props, slots, exposed }] of surfaces) {
+    const where = `app/components/ui/${component}.vue`
+    for (const { name, type } of props) {
+      if (unions.has(type)) fail(where, `props "${name}": ${type} замість переліку значень — у таблиці API їх не буде видно`)
+    }
+    for (const { name, description } of exposed) {
+      if (!description) fail(where, `defineExpose "${name}" без JSDoc — колонка «Опис» у таблиці API буде порожня`)
+    }
+    for (const { name, description } of slots) {
+      if (!description) fail(where, `слот "${name}" без JSDoc — колонка «Опис» у таблиці API буде порожня`)
+      // Кінець такої назви таблиця бере з опису: сам код каже лише «cell- і щось далі».
+      if (name.includes('<…>')) fail(where, `опис слота "${name}" має починатися з його назви: \`cell-<value>\` — …`)
+    }
+  }
+
+  const templates = await Promise.all(
+    [...(await walk(join(ROOT, 'app'), '.vue')), ...pages]
+      .map(async (file) => [relative(ROOT, file), await readFile(file, 'utf8')] as const),
+  )
+  for (const [path, source] of templates) {
+    for (const { code, line } of path.endsWith('.md') ? readExamples(source) : [{ code: source, line: 1 }]) {
+      for (const unknown of findUnknownApi(code, surfaces)) fail(`${path}:${line + unknown.line - 1}`, unknown.message)
     }
   }
 

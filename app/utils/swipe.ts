@@ -106,9 +106,27 @@ export function inHorizontalScroll(target: EventTarget | null, root?: Element): 
   return false
 }
 
+/*
+ * Рухи, які вже веде вкладений жест. Позначка, а не stopPropagation: той
+ * самий pointermove слухає довге натискання (UiContextMenu) — не побачивши
+ * руху, воно відкрило б меню посеред свайпу рядка.
+ */
+const claimed = new WeakSet<Event>()
+
+/** Узяти рух собі: свайпи на предках відступають до наступного дотику. */
+export function claimSwipe(event: Event): void {
+  claimed.add(event)
+}
+
+/** Рух уже веде жест усередині: карусель чи рядок із діями на екрані стеку. */
+export function swipeClaimed(event: Event): boolean {
+  return claimed.has(event)
+}
+
 /**
  * Вішає свайп на елемент. Повертає функцію зняття. Клік, що прийшов слідом
- * за свайпом (палець відпустили на кнопці), гаситься.
+ * за свайпом (палець відпустили на кнопці), гаситься. Вкладений свайп має
+ * перевагу: зовнішній, що ще не почався, поступається йому.
  */
 export function bindSwipe(el: HTMLElement, opts: SwipeOptions): () => void {
   let pointerId: number | null = null
@@ -155,12 +173,14 @@ export function bindSwipe(el: HTMLElement, opts: SwipeOptions): () => void {
     const dx = e.clientX - x0
     const dy = e.clientY - y0
     if (state === 'pending') {
+      if (swipeClaimed(e)) return reset()
       const lock = swipeLock(dx, dy, opts.direction)
       if (lock === 'pending') return
       if (lock === 'skip') return reset()
       state = 'active'
       opts.onStart?.(e)
     }
+    claimSwipe(e)
     samples.push({ t: e.timeStamp, x: e.clientX })
     if (samples.length > 12) samples.shift()
     lastDx = opts.direction === 'right' ? Math.max(0, dx) : Math.min(0, dx)

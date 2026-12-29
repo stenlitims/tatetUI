@@ -22,8 +22,27 @@ export function orderSelection(options: MultiSelectOption[], selectedSet: Set<st
 }
 
 /**
- * Зняти все: з активним пошуком — лише відфільтровані пункти, без
- * пошуку — усе. Вибране поза фільтром має вижити.
+ * Новий вибір у порядку options. Обрані значення, яких серед `options` немає
+ * (статус пішов в архів, пункт знайшов попередній запит на сервері), лишаються
+ * на своїх місцях: збереження форми не має губити їх лише тому, що людина
+ * клацнула сусідній пункт.
+ */
+export function mergeSelection(
+  options: MultiSelectOption[],
+  selectedSet: Set<string | number>,
+  previous: (string | number)[],
+): (string | number)[] {
+  const known = new Set(options.map((o) => o.value))
+  const next = orderSelection(options, selectedSet)
+  previous.forEach((value, index) => {
+    if (selectedSet.has(value) && !known.has(value)) next.splice(index, 0, value)
+  })
+  return next
+}
+
+/**
+ * «Зняти все» з активним пошуком: знімаються лише відфільтровані пункти,
+ * вибране поза фільтром має вижити.
  */
 export function clearFiltered(
   internalValue: (string | number)[],

@@ -163,12 +163,12 @@ function verify(value: string) {
       </template>
     </UiPageHeader>
 
-    <div class="grid gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <div class="grid grid-cols-1 gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
       <div>
         <h4 class="text-sm font-semibold text-ink">Профіль</h4>
         <p class="mt-1 text-sm text-muted">Бачать клієнти в листах і рахунках.</p>
       </div>
-      <div class="grid gap-4 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UiInput v-model="form.name" label="Ім’я" required autocomplete="name" :error="visibleErrors.name" />
         <UiInput v-model="form.email" type="email" label="Email" required autocomplete="email" :error="visibleErrors.email" />
         <UiTextarea v-model="form.bio" class="sm:col-span-2" label="Про себе" :max-length="160" show-count :rows="2" autoresize />
@@ -179,12 +179,12 @@ function verify(value: string) {
 
     <UiSeparator />
 
-    <div class="grid gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <div class="grid grid-cols-1 gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
       <div>
         <h4 class="text-sm font-semibold text-ink">Інтерфейс</h4>
         <p class="mt-1 text-sm text-muted">Як виглядає робочий простір.</p>
       </div>
-      <div class="grid gap-5 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <UiFormField label="Щільність таблиць" description="Для всіх списків і таблиць." as="fieldset">
           <template #default="{ labelId, describedBy }">
             <UiToggleGroup
@@ -219,7 +219,7 @@ function verify(value: string) {
 
     <UiSeparator />
 
-    <div class="grid gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <div class="grid grid-cols-1 gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
       <div>
         <h4 class="text-sm font-semibold text-ink">Сповіщення</h4>
         <p class="mt-1 text-sm text-muted">Куди надсилати нові замовлення.</p>
@@ -229,31 +229,33 @@ function verify(value: string) {
           { key: 'notifyEmail', title: 'Email', text: 'Підсумок замовлень раз на день' },
           { key: 'notifyPush', title: 'Push у браузері', text: 'Одразу, щойно замовлення оплачено' },
           { key: 'notifySms', title: 'SMS', text: 'Лише оптові замовлення від ₴10 000' },
-        ] as const" :key="channel.key" class="flex items-center justify-between gap-4 px-4 py-3">
-          <div class="min-w-0">
-            <p class="text-sm font-medium text-ink">{{ channel.title }}</p>
-            <p class="text-xs text-muted">{{ channel.text }}</p>
-          </div>
-          <UiSwitch v-model="form[channel.key]" :label="channel.title" />
+        ] as const" :key="channel.key">
+          <label class="flex items-center justify-between gap-4 px-4 py-3">
+            <span class="min-w-0">
+              <span class="block text-sm font-medium text-ink">{{ channel.title }}</span>
+              <span class="block text-xs text-muted">{{ channel.text }}</span>
+            </span>
+            <UiSwitch v-model="form[channel.key]" :label="channel.title" />
+          </label>
         </li>
       </ul>
     </div>
 
     <UiSeparator />
 
-    <div class="grid gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <div class="grid grid-cols-1 gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
       <div>
         <h4 class="text-sm font-semibold text-ink">Безпека</h4>
         <p class="mt-1 text-sm text-muted">Код з додатка-автентифікатора при вході.</p>
       </div>
       <div class="space-y-4">
-        <div class="flex items-center justify-between gap-4 rounded-card border border-line px-4 py-3">
-          <div class="min-w-0">
-            <p class="text-sm font-medium text-ink">Двофакторна автентифікація</p>
-            <p class="text-xs text-muted">{{ twoFactor ? 'Увімкнено · Google Authenticator' : 'Вимкнено' }}</p>
-          </div>
+        <label class="flex items-center justify-between gap-4 rounded-card border border-line px-4 py-3">
+          <span class="min-w-0">
+            <span class="block text-sm font-medium text-ink">Двофакторна автентифікація</span>
+            <span class="block text-xs text-muted">{{ twoFactor ? 'Увімкнено · Google Authenticator' : 'Вимкнено' }}</span>
+          </span>
           <UiSwitch :model-value="twoFactor || settingUp" label="Двофакторна автентифікація" @update:model-value="toggleTwoFactor" />
-        </div>
+        </label>
 
         <div v-if="settingUp" class="space-y-3 rounded-card border border-line bg-subtle p-4">
           <p class="text-sm text-ink">
@@ -272,7 +274,7 @@ function verify(value: string) {
 
     <UiSeparator />
 
-    <div class="grid gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <div class="grid grid-cols-1 gap-x-10 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
       <div>
         <h4 class="text-sm font-semibold text-ink">Тариф</h4>
         <p class="mt-1 text-sm text-muted">Змінюється з наступного місяця.</p>

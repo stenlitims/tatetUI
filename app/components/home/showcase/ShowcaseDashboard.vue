@@ -173,7 +173,7 @@ onBeforeUnmount(() => clearTimeout(exportTimer))
       </template>
     </UiPageHeader>
 
-    <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <UiStatCard
         v-for="metric in data.metrics"
         :key="metric.label"
@@ -192,7 +192,7 @@ onBeforeUnmount(() => clearTimeout(exportTimer))
       </UiStatCard>
     </div>
 
-    <div class="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+    <div class="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
       <UiCard>
         <template #header>
           <div class="flex items-center justify-between gap-3">
@@ -261,7 +261,7 @@ onBeforeUnmount(() => clearTimeout(exportTimer))
       </UiCard>
     </div>
 
-    <div class="grid gap-3 lg:grid-cols-2">
+    <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
       <UiCard padding="none">
         <template #header>
           <div class="flex items-center justify-between">
@@ -276,8 +276,11 @@ onBeforeUnmount(() => clearTimeout(exportTimer))
               <p class="truncate text-sm font-medium text-ink">{{ order.client }}</p>
               <p class="text-xs text-muted">{{ order.id }}</p>
             </div>
-            <UiChip :tone="STATUS[order.status].tone" dot>{{ STATUS[order.status].label }}</UiChip>
-            <span class="w-20 text-right text-sm font-medium tabular-nums text-ink">₴{{ money.format(order.total) }}</span>
+            <!-- На телефоні статус — під сумою: у рядок імена обрізалися до «Олена Бон…». -->
+            <div class="flex shrink-0 flex-col-reverse items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+              <UiChip :tone="STATUS[order.status].tone" dot>{{ STATUS[order.status].label }}</UiChip>
+              <span class="text-right text-sm font-medium tabular-nums text-ink sm:w-20">₴{{ money.format(order.total) }}</span>
+            </div>
           </li>
         </ul>
       </UiCard>

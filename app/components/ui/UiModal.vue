@@ -2,8 +2,11 @@
 import { uiText } from '~/composables/useUiText'
 import {
   computed,
+  getCurrentInstance,
   nextTick,
+  onActivated,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   ref,
   useAttrs,
@@ -12,7 +15,7 @@ import {
   watch,
 } from 'vue'
 import { useLazyTeleport } from '~/composables/useLazyTeleport'
-import { useOverlayLayer } from '~/composables/useOverlayStack'
+import { swallowClicks, useOverlayLayer } from '~/composables/useOverlayStack'
 import { useScrollLock } from '~/composables/useScrollLock'
 import { useFocusTrap } from '~/composables/useFocusTrap'
 import { readDurationToken, useReducedMotion } from '~/composables/useReducedMotion'
@@ -28,7 +31,11 @@ const props = withDefaults(
     title?: string
     /** Ширина панелі. */
     size?: 'sm' | 'md' | 'lg' | 'xl' | 'full'
-    /** Додаткові класи панелі — коли готових розмірів не вистачає. */
+    /**
+     * Додаткові класи панелі — коли готових розмірів не вистачає. Вбудований
+     * клас перевизначає знак оклику: `max-w-2xl!`. Без нього перемагає не
+     * останній у списку, а той, що нижче в згенерованому CSS.
+     */
     panelClass?: string
     /**
      * Стабільний id шару в стеку оверлеїв. Задавати не обов'язково:
@@ -102,6 +109,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   close: []
+  closed: []
 }>()
 
 defineSlots<{
@@ -136,7 +144,7 @@ const hasCustomHeader = computed(() => !!slots.header)
 const hasHeader = computed(() => hasCustomHeader.value || !!props.title || props.closable)
 const hasAccessibleHeader = computed(() => hasCustomHeader.value || !!props.title)
 // Teleport — з першим відкриттям, без повторного рендеру після монтування.
-const teleportReady = useLazyTeleport(() => props.modelValue)
+const teleportReady = useLazyTeleport(() => props.modelValue, () => emit('update:modelValue', false))
 
 const SIZE_CLASSES: Record<NonNullable<typeof props.size>, string> = {
   sm: 'max-w-md',
@@ -199,15 +207,34 @@ const transitionDuration = computed(() =>
     : { enter: readDurationToken('--duration-slow', 260), leave: readDurationToken('--duration-base', 180) },
 )
 
+/*
+ * `close` — вікно справді закривається, а не «просили закрити». Батько,
+ * що слухає `update:modelValue`, може відмовити («Відкинути зміни?»), і форма,
+ * яку очищали в `close`, губилася у вікні, що нікуди не ділося. Відповідь
+ * буває й не одразу (`await confirm()`), тож прохання чекає, поки вікно справді
+ * закриється. Хто слухає лише `close`, відмовити не може — йому подія йде одразу.
+ */
+const instance = getCurrentInstance()
+let closeRequested = false
+
 function closeModal() {
+  const listeners = instance?.vnode.props
+  closeRequested = !!(listeners?.['onUpdate:modelValue'] ?? listeners?.['onUpdate:model-value'])
   emit('update:modelValue', false)
+  if (!closeRequested) emit('close')
+}
+
+/** Батько погодився: зняв `modelValue` або прибрав компонент через `v-if`. */
+function confirmClose() {
+  if (!closeRequested) return
+  closeRequested = false
   emit('close')
 }
 
 type CloseReason = 'button' | 'escape' | 'backdrop' | 'swipe'
 
 function requestClose(reason: CloseReason) {
-  if (!props.closable) return
+  if (!props.modelValue || !props.closable) return
   if (reason !== 'button' && reason !== 'swipe' && props.persistent) return
   if (reason === 'backdrop' && !props.closeOnBackdrop) return
   closeModal()
@@ -324,9 +351,15 @@ function onHeaderPointerDown(event: PointerEvent) {
 function onAfterLeave() {
   layer.settle()
   dragOffset.value = 0
+  // Відкрили знову посеред анімації виходу: вікно на екрані, а не закрите.
+  if (!props.modelValue) emit('closed')
 }
 
+/** Сторінку сховав `<KeepAlive>`: блокувати прокрутку іншої сторінки не можна. */
+let isPageHidden = false
+
 async function handleOpen() {
+  if (isPageHidden) return
   layer.activate()
   scrollLock.lock()
   await nextTick()
@@ -344,12 +377,23 @@ function handleClose() {
 watch(
   () => props.modelValue,
   (open) => {
-    if (open) void handleOpen()
-    else handleClose()
+    if (open) return void handleOpen()
+    handleClose()
+    confirmClose()
   },
 )
 
 onMounted(() => {
+  if (props.modelValue) void handleOpen()
+})
+
+onDeactivated(() => {
+  isPageHidden = true
+  handleClose()
+})
+
+onActivated(() => {
+  isPageHidden = false
   if (props.modelValue) void handleOpen()
 })
 
@@ -358,12 +402,13 @@ onBeforeUnmount(() => {
   // Компонент могли знищити відкритим (навігація) — handleClose знімає і
   // лок прокрутки, і пастку фокуса, і шар зі стеку.
   handleClose()
+  confirmClose()
 })
 </script>
 
 <template>
   <Teleport to="body" :disabled="!teleportReady">
-    <Transition name="ui-modal" :duration="transitionDuration" @after-leave="onAfterLeave">
+    <Transition name="ui-modal" :duration="transitionDuration" @before-leave="swallowClicks" @after-leave="onAfterLeave">
       <div
         v-if="modelValue"
         data-ui-overlay
@@ -423,7 +468,7 @@ onBeforeUnmount(() => {
               :class="centeredTitle ? 'justify-center' : 'flex-1'"
             >
               <slot name="header">
-                <h3 class="m-0 truncate text-base font-semibold text-ink">
+                <h3 class="m-0 text-center text-base font-semibold text-pretty wrap-anywhere text-ink">
                   {{ title }}
                 </h3>
               </slot>

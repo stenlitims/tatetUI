@@ -25,7 +25,7 @@ function onSearch(query: string) {
 </script>
 
 <template>
-  <div class="max-w-sm">
+  <div class="w-full max-w-sm">
     <UiCombobox
       v-model="selected"
       :options="options"

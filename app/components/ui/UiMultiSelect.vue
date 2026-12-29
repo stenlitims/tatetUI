@@ -13,8 +13,9 @@ import {
   watch,
 } from 'vue'
 import { useLazyTeleport } from '~/composables/useLazyTeleport'
+import { useListHighlight } from '~/composables/useListHighlight'
+import { useFloatingLayer } from '~/composables/useOverlayStack'
 import {
-  clearButtonClass,
   dropdownEmptyClass,
   dropdownPanelClass,
   dropdownSearchInputClass,
@@ -22,17 +23,18 @@ import {
   errorTextClass,
   fieldClass,
   helperTextClass,
-  iconClass,
   itemClass,
-  itemHighlighted,
   labelClass,
+  requiredProxyClass,
   splitFieldAttrs,
-  type FieldSize,
+  touchTargetClass,
 } from '~/utils/uiFieldStyles'
 import UiButton from './UiButton.vue'
 import UiDrawer from './UiDrawer.vue'
-import { orderSelection } from '~/utils/multiSelect'
+import { createTextMatcher, isCaretKey, isImeKey } from '~/utils/listSearch'
+import { clearFiltered, mergeSelection } from '~/utils/multiSelect'
 import { dropdownPanelStyle, listenViewportChanges, observePanelSize } from '~/utils/overlayPosition'
+import { createPointerMoved } from '~/utils/pointerMoved'
 import {
   revealSheetItem,
   SHEET_SEARCH_MIN_OPTIONS,
@@ -60,13 +62,13 @@ const props = withDefaults(
     modelValue: (string | number)[]
     /**
      * Варіанти вибору. Фільтрація за введеним текстом відбувається
-     * локально.
+     * локально, доки її не вимкне `serverSearch`.
      */
     options: MultiSelectOption[]
     label?: string
     placeholder?: string
     /** Висота поля. На мобільному кожен розмір вищий за десктопний. */
-    size?: FieldSize
+    size?: 'sm' | 'md' | 'lg'
     disabled?: boolean
     /**
      * Потрібен хоча б один вибір: зірочка, `aria-required` і нативна
@@ -79,6 +81,13 @@ const props = withDefaults(
      * навіть із `true` — пошук там лише заважає.
      */
     searchable?: boolean
+    /** Показує індикатор замість списку — для серверного пошуку. */
+    loading?: boolean
+    /**
+     * Шукає сервер: список показує `options` як є, без локального фільтра, а
+     * набраний текст приходить у події `search`. Поле пошуку видно завжди.
+     */
+    serverSearch?: boolean
     /** Скільки обраних підписів показати у тригері, решта згортається в «+N». */
     maxDisplay?: number
     /** Текст помилки. Сама його наявність вмикає стан помилки. */
@@ -107,6 +116,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:modelValue': [value: (string | number)[]]
+  /** Введений текст пошуку. Підключайте для серверної фільтрації. */
+  search: [query: string]
 }>()
 
 defineSlots<{
@@ -136,14 +147,15 @@ const optionEls = ref<(HTMLElement | null)[]>([])
 
 const isOpen = ref(false)
 const query = ref('')
-const highlightedIndex = ref(-1)
 // Teleport — з першим відкриттям, без повторного рендеру після монтування.
-const teleportReady = useLazyTeleport(() => isOpen.value)
+const teleportReady = useLazyTeleport(() => isOpen.value, close)
+const pointerMoved = createPointerMoved()
 
 // Sheet-режим (вузький екран) — як в UiSelect.
 const narrowScreen = shallowRef(false)
 const sheetMode = computed(() => props.mobileSheet && narrowScreen.value)
-const sheetTitle = ref('')
+// Заголовок sheet'а, а у випадайці — назва списку для скрінрідера.
+const listTitle = ref('')
 const sheetKeyboard = ref(false)
 
 const hasError = computed(() => !!props.error)
@@ -155,47 +167,87 @@ const describedBy = computed(() => {
 })
 
 /*
- * Внутрішня копія значення: панель перемикає пункти миттєво, а в батька
- * йде масив у порядку options (а не в порядку кліків).
+ * Внутрішня копія значення: пункти перемикаються миттєво, а в батька йде
+ * масив у порядку options (а не в порядку кліків). Після кожної зміни копія
+ * знову дорівнює modelValue: батько міг її не прийняти («не більше двох») або
+ * змінити масив на місці — і галочки показували вибір, якого у формі немає.
  */
-const internalValue = ref<(string | number)[]>([...(props.modelValue ?? [])])
-
-watch(
-  () => props.modelValue,
-  (value) => {
-    if (JSON.stringify(value) !== JSON.stringify(internalValue.value)) {
-      internalValue.value = [...(value ?? [])]
-    }
-  },
-)
+const internalValue = ref<(string | number)[]>([])
+function syncValue() {
+  internalValue.value = [...(props.modelValue ?? [])]
+}
+watch(() => props.modelValue, syncValue, { deep: true, immediate: true })
 
 onBeforeUpdate(() => {
   optionEls.value = []
 })
 
 const selectedSet = computed(() => new Set(internalValue.value))
+const optionByValue = computed(() => new Map(props.options.map((option) => [option.value, option])))
+
+/*
+ * Пункти, що вже були обрані: з пошуком на сервері `options` — відповідь на
+ * останній запит, і назви обраного раніше в ній немає.
+ */
+const remembered = new Map<string | number, MultiSelectOption>()
+const optionOf = (value: string | number) => optionByValue.value.get(value) ?? remembered.get(value)
 
 const selectedOptions = computed(() =>
-  props.options.filter((option) => selectedSet.value.has(option.value)),
+  mergeSelection(props.options, selectedSet.value, internalValue.value).flatMap((value) => optionOf(value) ?? []),
+)
+watch(
+  selectedOptions,
+  (options) => {
+    for (const option of options) remembered.set(option.value, option)
+  },
+  { immediate: true },
 )
 
 const displayText = computed(() => {
-  const labels = selectedOptions.value.map((option) => option.label)
-  if (labels.length === 0) return uiText(props.placeholder)
-  const head = labels.slice(0, props.maxDisplay).join(', ')
-  return labels.length > props.maxDisplay ? `${head} +${labels.length - props.maxDisplay}` : head
+  const count = selectedSet.value.size
+  if (!count) return uiText(props.placeholder)
+  const labels = selectedOptions.value.slice(0, props.maxDisplay).map((option) => option.label)
+  // Назв ще немає: варіанти вантажаться або значення поза списком. Плейсхолдер
+  // «Оберіть» казав би, що вибір порожній, хоча форма його віддає.
+  if (!labels.length) return uiText('Обрано: {count}', { count })
+  return count > labels.length ? `${labels.join(', ')} +${count - labels.length}` : labels.join(', ')
+})
+
+// «3/7» — лише коли весь вибір зі списку. З пошуком на сервері загальної
+// кількості компонент не знає, і вийшло б «3/1».
+const counterText = computed(() => {
+  const count = selectedSet.value.size
+  const complete = !props.serverSearch && internalValue.value.every((value) => optionByValue.value.has(value))
+  return complete ? `${count}/${props.options.length}` : uiText('Обрано: {count}', { count })
 })
 
 const filteredOptions = computed(() => {
-  const needle = query.value.trim().toLowerCase()
-  if (!needle) return props.options
-  return props.options.filter((option) => option.label.toLowerCase().includes(needle))
+  if (props.serverSearch || !query.value) return props.options
+  const matches = createTextMatcher(query.value)
+  return props.options.filter((option) => matches(option.label))
 })
 
-const showSearch = computed(() => props.searchable && props.options.length > 5)
+// Рядки на екрані: під час завантаження їх немає, тож і обирати нічого.
+const visibleOptions = computed(() => (props.loading ? [] : filteredOptions.value))
+
+const {
+  index: highlightedIndex,
+  active: activeValue,
+  edge,
+  next: nextIndex,
+  highlight,
+} = useListHighlight(() => (isOpen.value ? visibleOptions.value : []))
+
+// З набраним запитом поле лишається, хоч би скільки варіантів повернулося:
+// інакше воно зникало б просто з-під пальців.
+const showSearch = computed(
+  () => props.searchable && (props.serverSearch || !!query.value || props.options.length > 5),
+)
 // На телефоні десяток рядків і так видно цілком — пошук лише відсунув би їх.
 const showSheetSearch = computed(
-  () => props.searchable && props.options.length > SHEET_SEARCH_MIN_OPTIONS,
+  () =>
+    props.searchable &&
+    (props.serverSearch || !!query.value || props.options.length > SHEET_SEARCH_MIN_OPTIONS),
 )
 
 const triggerClasses = computed(() =>
@@ -206,6 +258,11 @@ const triggerClasses = computed(() =>
     extra: 'flex cursor-default items-center gap-1.5 text-left',
   }),
 )
+
+// Кнопка дії над списком. Ширша за 45px, тож зона дотику росте лише вгору й униз.
+const bulkActionClass =
+  'relative rounded-control px-1.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-hover ' +
+  `focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${touchTargetClass}`
 
 /* ---------------------------------------------------------------- */
 /*  Позиціонування телепортованої панелі (як в UiSelect)            */
@@ -248,18 +305,37 @@ watch(dropdownEl, (panel) => {
 /*  Відкриття / закриття                                            */
 /* ---------------------------------------------------------------- */
 
+/*
+ * Панель — шар спільного стеку: поки вона відкрита, Escape закриває її, хоч
+ * би де стояв фокус (кнопки «Вибрати все», тіло сторінки після кліку в
+ * Safari). Поки Escape слухали лише тригер і пошук, звідти він доходив до
+ * модалки навколо й закривав її разом із заповненою формою.
+ */
+const layer = useFloatingLayer({
+  elements: () => [rootEl.value, dropdownEl.value],
+  onEscape: () => {
+    close()
+    triggerEl.value?.focus()
+  },
+  onPointerDownOutside: () => close(),
+})
+
 async function open(fromKeyboard = false) {
-  if (props.disabled || isOpen.value) return
+  // :disabled — ще й поле всередині <fieldset disabled>, props якого про це не знають.
+  if (props.disabled || isOpen.value || triggerEl.value?.matches(':disabled')) return
   isOpen.value = true
   query.value = ''
-  highlightedIndex.value = firstEnabledIndex(props.options)
+  activeValue.value = null
+  listTitle.value = sheetTitleFor(triggerEl.value, props.label, attrs['aria-label'], uiText(props.placeholder))
   if (sheetMode.value) {
     sheetKeyboard.value = fromKeyboard
-    sheetTitle.value = sheetTitleFor(triggerEl.value, props.label, attrs['aria-label'], uiText(props.placeholder))
     // Пошук у sheet'і фокус НЕ отримує: клавіатура накрила б половину
     // списку ще до того, як людина вирішила, чи їй узагалі треба шукати.
     return
   }
+  // Safari не дає кнопці фокуса від кліку — стрілки йшли б повз панель.
+  triggerEl.value?.focus({ preventScroll: true })
+  layer.activate()
   attachReposition()
   await nextTick()
   updatePosition()
@@ -273,12 +349,16 @@ async function open(fromKeyboard = false) {
 function close() {
   if (!isOpen.value) return
   isOpen.value = false
-  highlightedIndex.value = -1
+  layer.deactivate()
   detachReposition()
 }
 
 // Поворот екрана чи ресайз із відкритим списком — закриваємо (див. UiSelect).
 watch(sheetMode, () => close())
+// Форму заблокували на час збереження — список над вимкненим полем зайвий.
+watch(() => props.disabled, (disabled) => {
+  if (disabled) close()
+})
 
 function toggle() {
   if (props.disabled) return
@@ -290,36 +370,45 @@ function toggle() {
 /*  Вибір                                                           */
 /* ---------------------------------------------------------------- */
 
+function commitValue(selected: Set<string | number>) {
+  // ДО emit: споживач може замінити options одразу після вибору.
+  for (const option of props.options) {
+    if (selected.has(option.value)) remembered.set(option.value, option)
+  }
+  internalValue.value = mergeSelection(props.options, selected, internalValue.value)
+  emit('update:modelValue', [...internalValue.value])
+  void nextTick(() => {
+    syncValue()
+    // Вибір міг посунути саме поле (чіпи фільтрів над ним) — без цього
+    // панель лишалася на старому місці й накривала його.
+    if (isOpen.value && !sheetMode.value) updatePosition()
+  })
+}
+
 function toggleOption(option: MultiSelectOption) {
   if (option.disabled) return
   const next = new Set(internalValue.value)
-  if (next.has(option.value)) next.delete(option.value)
-  else next.add(option.value)
-  // Віддаємо в порядку options: споживач отримує стабільний масив.
-  const ordered = orderSelection(props.options, next)
-  internalValue.value = ordered
-  emit('update:modelValue', ordered)
+  if (!next.delete(option.value)) next.add(option.value)
+  commitValue(next)
 }
 
 function selectAll() {
-  const merged = new Set(internalValue.value)
-  for (const option of filteredOptions.value) {
-    if (!option.disabled) merged.add(option.value)
+  const next = new Set(internalValue.value)
+  for (const option of visibleOptions.value) {
+    if (!option.disabled) next.add(option.value)
   }
-  const ordered = orderSelection(props.options, merged)
-  internalValue.value = ordered
-  emit('update:modelValue', ordered)
+  if (next.size > selectedSet.value.size) commitValue(next)
 }
 
+/*
+ * З пошуком знімаємо лише знайдене. Без пошуку — усе, разом зі значеннями,
+ * яких немає серед options: інакше прибрати їх було б нічим. Вимкнені пункти
+ * масова дія не змінює — їх можна лише показати.
+ */
 function clearAll() {
-  // Disabled-значення не змінюємо масовою дією: їх можна лише показати.
-  const next = new Set(internalValue.value)
-  const candidates = query.value.trim() ? filteredOptions.value : props.options
-  for (const option of candidates) {
-    if (!option.disabled) next.delete(option.value)
-  }
-  internalValue.value = orderSelection(props.options, next)
-  emit('update:modelValue', [...internalValue.value])
+  const kept = new Set(query.value.trim() ? clearFiltered(internalValue.value, visibleOptions.value) : [])
+  const next = new Set(internalValue.value.filter((value) => kept.has(value) || optionOf(value)?.disabled))
+  if (next.size < selectedSet.value.size) commitValue(next)
 }
 
 /* ---------------------------------------------------------------- */
@@ -332,29 +421,20 @@ function scrollHighlightedIntoView() {
   else el?.scrollIntoView({ block: 'nearest' })
 }
 
-function moveHighlight(step: 1 | -1) {
-  const list = filteredOptions.value
-  if (!list.length) return
-  let next = highlightedIndex.value
-  for (let i = 0; i < list.length; i++) {
-    next = (next + step + list.length) % list.length
-    if (!list[next]?.disabled) break
-  }
-  highlightedIndex.value = next
+/** Підсвітити рядок з клавіатури — він мусить бути видимим. */
+function highlightRow(index: number) {
+  highlight(index)
+  sheetKeyboard.value = true
   void nextTick(scrollHighlightedIntoView)
 }
 
-function firstEnabledIndex(list: MultiSelectOption[], fromEnd = false) {
-  if (fromEnd) {
-    for (let index = list.length - 1; index >= 0; index--) {
-      if (!list[index]?.disabled) return index
-    }
-    return -1
-  }
-  return list.findIndex((option) => !option.disabled)
+function toggleHighlighted() {
+  const option = visibleOptions.value[highlightedIndex.value]
+  if (option) toggleOption(option)
 }
 
 function onTriggerKeydown(event: KeyboardEvent) {
+  if (isCaretKey(event)) return
   // У sheet-режимі тригер лише відкриває: далі клавіатуру слухає sheet.
   if (sheetMode.value) {
     if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
@@ -366,23 +446,15 @@ function onTriggerKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
     if (!isOpen.value) return void open()
-    if (!showSearch.value) {
-      const option = filteredOptions.value[highlightedIndex.value]
-      if (option) toggleOption(option)
-    }
+    if (!showSearch.value) toggleHighlighted()
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
-    const step = event.key === 'ArrowDown' ? 1 : -1
-    if (!isOpen.value) {
-      void open().then(() => {
-        highlightedIndex.value = firstEnabledIndex(filteredOptions.value, step === -1)
-        scrollHighlightedIntoView()
-      })
-    } else if (!showSearch.value) moveHighlight(step)
+    const down = event.key === 'ArrowDown'
+    if (!isOpen.value) void open().then(() => highlightRow(edge(!down)))
+    else if (!showSearch.value) highlightRow(nextIndex(down ? 1 : -1))
   } else if ((event.key === 'Home' || event.key === 'End') && isOpen.value && !showSearch.value) {
     event.preventDefault()
-    highlightedIndex.value = firstEnabledIndex(filteredOptions.value, event.key === 'End')
-    void nextTick(scrollHighlightedIntoView)
+    highlightRow(edge(event.key === 'End'))
   } else if (event.key === 'Escape' && isOpen.value) {
     event.stopPropagation()
     close()
@@ -394,47 +466,19 @@ function onTriggerKeydown(event: KeyboardEvent) {
 }
 
 function onSearchKeydown(event: KeyboardEvent) {
+  if (isImeKey(event) || isCaretKey(event)) return
   switch (event.key) {
     case 'ArrowDown':
-    case 'ArrowUp': {
+    case 'ArrowUp':
       event.preventDefault()
-      const step = event.key === 'ArrowDown' ? 1 : -1
-      const list = filteredOptions.value
-      if (!list.length) return
-      if (highlightedIndex.value === -1) {
-        highlightedIndex.value = firstEnabledIndex(list, step === -1)
-      }
-      else {
-        let next = highlightedIndex.value
-        for (let i = 0; i < list.length; i++) {
-          next = (next + step + list.length) % list.length
-          if (!list[next]?.disabled) break
-        }
-        highlightedIndex.value = next
-      }
-      void nextTick(scrollHighlightedIntoView)
-      return
-    }
+      return highlightRow(nextIndex(event.key === 'ArrowDown' ? 1 : -1))
     case 'Home':
-      event.preventDefault()
-      if (filteredOptions.value.length) {
-        highlightedIndex.value = firstEnabledIndex(filteredOptions.value)
-        void nextTick(scrollHighlightedIntoView)
-      }
-      return
     case 'End':
       event.preventDefault()
-      if (filteredOptions.value.length) {
-        highlightedIndex.value = firstEnabledIndex(filteredOptions.value, true)
-        void nextTick(scrollHighlightedIntoView)
-      }
-      return
-    case 'Enter': {
+      return highlightRow(edge(event.key === 'End'))
+    case 'Enter':
       event.preventDefault()
-      const option = filteredOptions.value[highlightedIndex.value]
-      if (option && !option.disabled) toggleOption(option)
-      return
-    }
+      return toggleHighlighted()
     case 'Escape':
       event.stopPropagation()
       close()
@@ -465,7 +509,7 @@ function onPanelKeydown(event: KeyboardEvent) {
 /*
  * Фокус пішов за межі тригера й панелі — панель закривається, як і на
  * кліку поза нею. relatedTarget === null (клік у неклікабельне місце)
- * лишаємо onDocumentPointerDown: інакше клік по пункту, який фокуса не
+ * лишаємо onPointerDownOutside шару: інакше клік по пункту, який фокуса не
  * бере, закривав би панель раніше за сам вибір.
  */
 function onFocusOut(event: FocusEvent) {
@@ -477,45 +521,31 @@ function onFocusOut(event: FocusEvent) {
   close()
 }
 
-/* ---------------------------------------------------------------- */
-/*  Клік поза межами (панель — у body, тож перевіряємо і корінь, і панель) */
-/* ---------------------------------------------------------------- */
-
-function onDocumentPointerDown(event: PointerEvent) {
-  // Sheet закривається сам: тапом по фону, свайпом, хрестиком чи «Готово».
-  if (!isOpen.value || sheetMode.value) return
-  const target = event.target as Node
-  if (rootEl.value?.contains(target)) return
-  if (dropdownEl.value?.contains(target)) return
-  close()
-}
-
 /*
  * Клавіатура в sheet'і: фокус на пошуку або на самому списку
  * (aria-activedescendant). Escape лишаємо стеку оверлеїв UiDrawer.
  */
 function onSheetKeydown(event: KeyboardEvent) {
+  if (isImeKey(event) || isCaretKey(event)) return
   const inSearch = event.target instanceof HTMLInputElement
   switch (event.key) {
     case 'ArrowDown':
     case 'ArrowUp':
       event.preventDefault()
-      sheetKeyboard.value = true
-      return moveHighlight(event.key === 'ArrowDown' ? 1 : -1)
+      return highlightRow(nextIndex(event.key === 'ArrowDown' ? 1 : -1))
     case 'Home':
     case 'End':
       if (inSearch) return
       event.preventDefault()
-      sheetKeyboard.value = true
-      highlightedIndex.value = firstEnabledIndex(filteredOptions.value, event.key === 'End')
-      return void nextTick(scrollHighlightedIntoView)
+      return highlightRow(edge(event.key === 'End'))
     case 'Enter':
-    case ' ': {
+    case ' ':
       if (event.key === ' ' && inSearch) return
       event.preventDefault()
-      const option = filteredOptions.value[highlightedIndex.value]
-      if (option && !option.disabled) toggleOption(option)
-    }
+      // «Пошук» на екранній клавіатурі лише ховає її: підсвіченого рядка на
+      // дотику не видно, і Enter обирав би навмання.
+      if (inSearch && !sheetKeyboard.value) return (event.target as HTMLInputElement).blur()
+      toggleHighlighted()
   }
 }
 
@@ -523,19 +553,14 @@ function onSheetToggle(value: boolean) {
   if (!value) close()
 }
 
-watch(query, () => {
-  highlightedIndex.value = firstEnabledIndex(filteredOptions.value)
+// Новий запит — новий список: підсвічено знову перший. Скидання запиту на
+// відкритті теж приходить сюди, тож споживач отримує `search('')`.
+watch(query, (value) => {
+  activeValue.value = null
+  emit('search', value)
 })
 
 let stopSheetWatch: (() => void) | null = null
-
-// Клік повз список — лише поки він відкритий: закриті поля форми не
-// перехоплюють кожен дотик до сторінки.
-watch(isOpen, (open) => {
-  if (typeof document === 'undefined') return
-  if (open) document.addEventListener('pointerdown', onDocumentPointerDown, true)
-  else document.removeEventListener('pointerdown', onDocumentPointerDown, true)
-})
 
 onMounted(() => {
   stopSheetWatch = watchSelectSheet((sheet) => {
@@ -546,9 +571,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopSheetWatch?.()
   detachReposition()
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
-  }
 })
 
 defineExpose({
@@ -586,15 +608,14 @@ defineExpose({
         @click="toggle"
         @keydown="onTriggerKeydown"
       >
-        <span class="min-w-0 flex-1 truncate">
-          <span v-if="selectedOptions.length === 0" class="text-muted">{{ uiText(placeholder) }}</span>
-          <template v-else>{{ displayText }}</template>
-        </span>
+        <span class="min-w-0 flex-1 truncate" :class="{ 'text-muted': !selectedSet.size }">{{ displayText }}</span>
+        <!-- aria-hidden: поруч із «+1» скрінрідер прочитав би «+12». -->
         <span
-          v-if="selectedOptions.length > 0"
+          v-if="selectedOptions.length"
+          aria-hidden="true"
           class="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent-solid px-1 text-[10px] font-semibold leading-none text-accent-contrast"
         >
-          {{ selectedOptions.length }}
+          {{ selectedSet.size }}
         </span>
       </button>
 
@@ -610,12 +631,11 @@ defineExpose({
         </svg>
       </span>
 
-      <!-- Нативна перевірка `required`. type="hidden" у валідації не бере
-           участі, тож обов'язковість несе невидимий інпут під тригером: там
-           же браузер і покаже свою підказку. Фокус від неї — одразу тригеру. -->
+      <!-- Нативна перевірка `required` — див. requiredProxyClass. Фокус від
+           неї — одразу тригеру. -->
       <input
-        v-if="required && !internalValue.length"
-        class="pointer-events-none absolute inset-x-0 bottom-0 h-px w-full opacity-0"
+        v-if="required && !disabled && !internalValue.length"
+        :class="requiredProxyClass"
         tabindex="-1"
         aria-hidden="true"
         required
@@ -645,59 +665,37 @@ defineExpose({
               :aria-controls="listboxId"
               :aria-activedescendant="highlightedIndex >= 0 ? optionId(highlightedIndex) : undefined"
               :aria-label="uiText('Пошук опцій')"
-              :uiText(placeholder)="uiText('Пошук…')"
+              :placeholder="uiText('Пошук…')"
               :class="dropdownSearchInputClass"
               @keydown="onSearchKeydown"
             />
           </div>
 
-          <div class="flex items-center justify-between border-b border-line px-2 py-1">
-            <div class="flex items-center gap-0.5">
-              <button
-                type="button"
-                :aria-label="uiText('Вибрати все')"
-                :class="['relative', clearButtonClass]"
-                @click="selectAll"
-              >
-                <svg :class="iconClass(size)" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              </button>
-              <button
-                type="button"
-                :aria-label="uiText('Зняти все')"
-                :class="['relative', clearButtonClass]"
-                @click="clearAll"
-              >
-                <svg :class="iconClass(size)" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M15 9l-6 6M9 9l6 6"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                  />
-                </svg>
-              </button>
+          <!-- mousedown.prevent тут і на списку: клік не забирає фокус із
+               тригера чи пошуку — інакше рвалася б клавіатурна сесія. -->
+          <div class="flex items-center justify-between gap-2 border-b border-line px-1.5 py-1" @mousedown.prevent>
+            <!-- Текстом, а не іконками: що робить «галочка в колі», а що
+                 хрестик поруч, доводилося вгадувати. -->
+            <div class="flex items-center">
+              <button type="button" :class="bulkActionClass" @click="selectAll">{{ uiText('Вибрати все') }}</button>
+              <button type="button" :class="bulkActionClass" @click="clearAll">{{ uiText('Зняти все') }}</button>
             </div>
-            <span class="text-[10px] tabular-nums text-muted">
-              {{ selectedOptions.length }}/{{ options.length }}
-            </span>
+            <span class="px-1.5 text-xs tabular-nums text-muted">{{ counterText }}</span>
           </div>
 
           <ul
             :id="listboxId"
             role="listbox"
+            :aria-label="listTitle || undefined"
             aria-multiselectable="true"
             class="scrollbar-thin max-h-52 overflow-y-auto py-1"
+            @mousedown.prevent
           >
+            <li v-if="loading" role="option" aria-disabled="true" :class="dropdownEmptyClass">
+              {{ uiText("Завантаження…") }}
+            </li>
             <li
-              v-if="filteredOptions.length === 0"
+              v-else-if="!visibleOptions.length"
               role="option"
               aria-disabled="true"
               :class="dropdownEmptyClass"
@@ -705,10 +703,8 @@ defineExpose({
               {{ uiText("Нічого не знайдено") }}
             </li>
             <template v-else>
-              <!-- mousedown.prevent: клік по пункту не забирає фокус із
-                   тригера чи пошуку — інакше рвалася б клавіатурна сесія. -->
               <li
-                v-for="(option, index) in filteredOptions"
+                v-for="(option, index) in visibleOptions"
                 :id="optionId(index)"
                 :key="option.value"
                 :ref="(el) => (optionEls[index] = el as HTMLElement)"
@@ -716,13 +712,11 @@ defineExpose({
                 :aria-selected="selectedSet.has(option.value)"
                 :aria-disabled="option.disabled || undefined"
                 :class="[
-                  itemClass(size),
-                  index === highlightedIndex ? itemHighlighted : '',
+                  itemClass(size, index === highlightedIndex),
                   option.disabled ? 'pointer-events-none opacity-50' : '',
                 ]"
-                @mousedown.prevent
-                @click="!option.disabled && toggleOption(option)"
-                @mouseenter="!option.disabled && (highlightedIndex = index)"
+                @click="toggleOption(option)"
+                @pointermove="pointerMoved($event) && !option.disabled && (activeValue = option.value)"
               >
                 <slot
                   name="option"
@@ -736,7 +730,7 @@ defineExpose({
                       :class="
                         selectedSet.has(option.value)
                           ? 'border-accent-solid bg-accent-solid'
-                          : 'border-line-strong bg-input'
+                          : 'border-line-control bg-input'
                       "
                     >
                       <svg
@@ -774,8 +768,8 @@ defineExpose({
       :model-value="isOpen"
       position="bottom"
       :size="showSheetSearch ? 'xl' : 'auto'"
-      :title="sheetTitle"
-      :initial-focus="showSheetSearch ? undefined : '[data-select-sheet-list]'"
+      :title="listTitle"
+      :initial-focus="!showSheetSearch ? '[data-select-sheet-list]' : sheetKeyboard ? '[data-sheet-search]' : undefined"
       close-on-backdrop
       no-padding
       @update:model-value="onSheetToggle"
@@ -794,6 +788,7 @@ defineExpose({
             </svg>
             <input
               v-model="query"
+              data-sheet-search
               type="text"
               role="combobox"
               aria-expanded="true"
@@ -801,7 +796,7 @@ defineExpose({
               :aria-controls="listboxId"
               :aria-activedescendant="highlightedIndex >= 0 ? optionId(highlightedIndex) : undefined"
               :aria-label="uiText('Пошук опцій')"
-              :uiText(placeholder)="uiText('Пошук…')"
+              :placeholder="uiText('Пошук…')"
               enterkeyhint="search"
               autocomplete="off"
               :class="sheetSearchInputClass"
@@ -811,9 +806,6 @@ defineExpose({
         </div>
         <div class="flex items-center justify-between gap-2 px-2 py-1">
           <div class="flex items-center">
-            <!-- Текстом, а не іконками, як у випадайці: на дотику підказка
-                 title не з'являється, і значок «галочка в колі» нічого не
-                 пояснює. -->
             <button
               type="button"
               class="rounded-control px-2 py-3 text-sm font-medium text-accent transition-colors active:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -829,9 +821,7 @@ defineExpose({
               {{ uiText("Зняти все") }}
             </button>
           </div>
-          <span class="px-2 text-sm tabular-nums text-muted">
-            {{ selectedOptions.length }}/{{ options.length }}
-          </span>
+          <span class="px-2 text-sm tabular-nums text-muted">{{ counterText }}</span>
         </div>
       </div>
 
@@ -842,12 +832,15 @@ defineExpose({
         data-select-sheet-list
         :tabindex="showSheetSearch ? undefined : 0"
         :aria-activedescendant="!showSheetSearch && highlightedIndex >= 0 ? optionId(highlightedIndex) : undefined"
-        :aria-label="sheetTitle || undefined"
+        :aria-label="listTitle || undefined"
         :class="sheetListClass"
         @keydown="onSheetKeydown"
       >
+        <li v-if="loading" role="option" aria-disabled="true" :class="sheetEmptyClass">
+          {{ uiText("Завантаження…") }}
+        </li>
         <li
-          v-if="filteredOptions.length === 0"
+          v-else-if="!visibleOptions.length"
           role="option"
           aria-disabled="true"
           :class="sheetEmptyClass"
@@ -856,7 +849,7 @@ defineExpose({
         </li>
         <template v-else>
           <li
-            v-for="(option, index) in filteredOptions"
+            v-for="(option, index) in visibleOptions"
             :id="optionId(index)"
             :key="option.value"
             :ref="(el) => (optionEls[index] = el as HTMLElement)"
@@ -868,7 +861,7 @@ defineExpose({
               sheetKeyboard && index === highlightedIndex ? sheetItemHighlighted : '',
               option.disabled ? 'pointer-events-none opacity-50' : '',
             ]"
-            @click="!option.disabled && toggleOption(option)"
+            @click="toggleOption(option)"
           >
             <div class="min-w-0 flex-1">
               <slot
@@ -883,7 +876,7 @@ defineExpose({
                     :class="
                       selectedSet.has(option.value)
                         ? 'border-accent-solid bg-accent-solid'
-                        : 'border-line-strong bg-input'
+                        : 'border-line-control bg-input'
                     "
                   >
                     <svg
@@ -922,6 +915,7 @@ defineExpose({
         :key="`${name}-${value}`"
         type="hidden"
         :name="name"
+        :disabled="disabled"
         :value="value"
       />
     </template>

@@ -78,7 +78,9 @@ const role = computed(() => (props.tone === 'danger' ? 'alert' : undefined))
       </svg>
     </slot>
 
-    <div class="min-w-0 flex-1 text-sm">
+    <!-- break-words: адреса чи шлях у тексті помилки — одне неподільне
+         слово, і воно виходило за рамку повідомлення. -->
+    <div class="min-w-0 flex-1 text-sm break-words">
       <p v-if="title" class="font-semibold text-ink">{{ title }}</p>
       <div :class="title ? 'mt-1 text-muted' : 'text-ink'">
         <slot />

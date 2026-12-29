@@ -5,9 +5,12 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 /**
  * Резервне копіювання через прихований textarea: navigator.clipboard
  * існує не скрізь (немає на http, кидає NotAllowedError поза фокусом
- * документа). Той самий патерн, що в ComponentPreview.
+ * документа).
  */
 function copyLegacy(text: string): boolean {
+  // select() забирає фокус у textarea, а з її видаленням він падав у <body>:
+  // після копіювання з клавіатури Tab починав сторінку спочатку.
+  const focused = document.activeElement
   const area = document.createElement('textarea')
   area.value = text
   area.setAttribute('readonly', '')
@@ -22,6 +25,7 @@ function copyLegacy(text: string): boolean {
     ok = false
   }
   document.body.removeChild(area)
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
   return ok
 }
 
@@ -115,21 +119,31 @@ const SIZES: Record<NonNullable<typeof props.size>, string> = {
   md: 'h-10 px-4 text-base md:h-9 md:px-3.5 md:text-sm',
 }
 
+/*
+ * Колір тексту — рівно один клас. Поки `text-danger` дописувався поверх
+ * `text-muted`, невдале копіювання лишалося сірим: переможця вибирав порядок
+ * у згенерованому CSS.
+ */
+const textClass = computed(() => {
+  if (state.value === 'copied') return 'text-success'
+  if (state.value === 'failed') return 'text-danger'
+  return props.variant === 'outline' ? 'text-ink' : 'text-muted hover:text-ink active:text-ink'
+})
+
 const classes = computed(() => [
   // active: і ring-offset — як у UiButton. На дотику :hover не настає, і без
   // стану натискання кнопка не давала жодного відгуку до самого
-  // «Скопійовано»; без offset кільце зливалося з outline-рамкою.
-  'relative inline-flex select-none items-center justify-center gap-1.5 rounded-control font-medium transition-[color,background-color,border-color,box-shadow,transform] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset',
+  // «Скопійовано»; без offset кільце зливалося з outline-рамкою. Перехід —
+  // на `scale`: у Tailwind v4 це окрема властивість, transform її не анімує.
+  'relative inline-flex select-none items-center justify-center gap-1.5 rounded-control font-medium transition-[color,background-color,border-color,box-shadow,scale] active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset',
   // Невидима зона 45×45 на дотику — той самий патерн, що в UiButton:
   // сама кнопка лишається компактною, як у полі чи тулбарі поруч.
   'pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[\'\'] pointer-coarse:after:h-12 pointer-coarse:after:w-12',
-  props.variant === 'outline'
-    ? 'border border-line bg-card text-ink hover:bg-hover active:bg-hover'
-    : 'text-muted hover:bg-hover hover:text-ink active:bg-hover active:text-ink',
+  'hover:bg-hover active:bg-hover',
+  props.variant === 'outline' ? 'border border-line bg-card' : '',
+  textClass.value,
   SIZES[props.size],
   props.label ? '' : 'aspect-square',
-  state.value === 'copied' ? 'text-success' : '',
-  state.value === 'failed' ? 'text-danger' : '',
 ])
 
 /*
@@ -164,7 +178,7 @@ const announcement = computed(() => {
         <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" />
         <path d="M15 9l-6 6M9 9l6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
       </svg>
-      <span v-if="label">{{ state === 'copied' ? copiedLabel : uiText("Помилка") }}</span>
+      <span v-if="label">{{ uiText(state === 'copied' ? copiedLabel : 'Помилка') }}</span>
     </span>
 
     <span

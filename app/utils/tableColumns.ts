@@ -10,6 +10,8 @@
  * однаково без жодної синхронізації руками.
  */
 
+import { uiLocale } from '~/composables/useUiText'
+
 export const COLUMN_MIN_WIDTH = 40
 export const COLUMN_MAX_WIDTH = 800
 export const COLUMN_DEFAULT_WIDTH = 120
@@ -24,6 +26,20 @@ function sortable(value: unknown): unknown {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.getTime()
   if (typeof value === 'number' && Number.isNaN(value)) return null
   return value
+}
+
+/*
+ * Один Collator на мову. `localeCompare` з опціями створює його заново на
+ * КОЖНУ пару, тож сортування 5000 рядків тривало понад 100 мс замість 10.
+ */
+let collator: { locale: string; compare: Intl.Collator['compare'] } | undefined
+
+function compareText(a: string, b: string): number {
+  const locale = uiLocale()
+  if (collator?.locale !== locale) {
+    collator = { locale, compare: new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }).compare }
+  }
+  return collator.compare(a, b)
 }
 
 /**
@@ -48,10 +64,7 @@ export function compareValues(rawA: unknown, rawB: unknown, direction: 1 | -1): 
     return direction * (Number(a) - Number(b))
   }
 
-  return direction * String(a).localeCompare(String(b), 'uk', {
-    numeric: true,
-    sensitivity: 'base',
-  })
+  return direction * compareText(String(a), String(b))
 }
 
 export function clampWidth(width: number): number {

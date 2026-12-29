@@ -46,7 +46,7 @@ const emit = defineEmits<{
 }>()
 
 defineSlots<{
-  /** Вміст секції з цим id. */
+  /** `content-<id>` — вміст секції з цим id. Приклад: `#content-general`. */
   [key: `content-${string}`]: () => unknown
   /** Власний рендер заголовка секції. */
   label?: (props: { item: AccordionItem; open: boolean }) => unknown
@@ -109,10 +109,13 @@ function toggle(item: AccordionItem) {
       ? [item.id]
       : [...openIds.value, item.id]
     : openIds.value.filter((id) => id !== item.id)
+  const closed = openIds.value.filter((id) => !next.includes(id))
   if (props.modelValue === undefined) internalOpen.value = next
   emit('update:modelValue', [...next])
+  // Кожна закрита секція, а не лише та, по якій клацнули: у single сусідка
+  // закривалась мовчки, і хто слухає `close`, про це не дізнавався.
+  for (const id of closed) emit('close', id)
   if (open) emit('open', item.id)
-  else emit('close', item.id)
 }
 
 /*
@@ -121,6 +124,8 @@ function toggle(item: AccordionItem) {
  * навігація пропускає вимкнені секції та циклічно обходить лише доступні.
  */
 function onHeaderKeydown(event: KeyboardEvent, index: number) {
+  // Cmd+↑ і Ctrl+Home — на початок сторінки, а не до першої секції.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   const enabled = props.items
     .map((item, itemIndex) => ({ item, index: itemIndex }))
     .filter(({ item }) => !item.disabled)
@@ -150,10 +155,12 @@ function onHeaderKeydown(event: KeyboardEvent, index: number) {
     <div v-for="(item, index) in items" :key="item.id">
       <component :is="`h${headingLevel}`" class="m-0">
         <!-- pointer-coarse:min-h-[44px] — як у UiExpand: py-3 з text-sm дає
-             лише 41px, нижче мінімальної цілі для пальця. -->
+             лише 41px, нижче мінімальної цілі для пальця.
+             type="button": без нього заголовок секції у формі її надсилав. -->
         <button
           :id="`${baseId}-${item.id}-button`"
           :ref="(el) => setElement(headerEls, item.id, el)"
+          type="button"
           :aria-expanded="isOpen(item.id)"
           :aria-controls="`${baseId}-${item.id}-panel`"
           :disabled="item.disabled"
@@ -162,13 +169,19 @@ function onHeaderKeydown(event: KeyboardEvent, index: number) {
           @click="toggle(item)"
           @keydown="onHeaderKeydown($event, index)"
         >
-          <slot name="label" :item="item" :open="isOpen(item.id)">{{ item.label }}</slot>
+          <!-- wrap-anywhere: довге неподільне слово (шлях, артикул) інакше
+               розпирало рядок і виштовхувало шеврон за край картки. -->
+          <slot name="label" :item="item" :open="isOpen(item.id)">
+            <span class="wrap-anywhere">{{ item.label }}</span>
+          </slot>
           <!-- Шеврон обертається рівно стільки, скільки розкривається панель:
-               з типовими 180 мс він «приїжджав» раніше за вміст. -->
+               з типовими 180 мс він «приїжджав» раніше за вміст. Перехід — на
+               `rotate`: rotate-180 у Tailwind v4 — окрема властивість, і
+               transform у переліку її не анімував. -->
           <svg
             v-if="showToggle"
-            class="h-4 w-4 shrink-0 text-muted transition-[transform,color] duration-(--duration-slow) ease-emphasized group-hover:text-ink"
-            :class="isOpen(item.id) ? 'rotate-180 text-accent' : ''"
+            class="h-4 w-4 shrink-0 transition-[rotate,color] duration-(--duration-slow) ease-emphasized"
+            :class="isOpen(item.id) ? 'rotate-180 text-accent' : 'text-muted group-hover:text-ink'"
             viewBox="0 0 24 24"
             fill="none"
             aria-hidden="true"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, useId } from 'vue'
+import DocsText from '~/components/docs/DocsText.vue'
 
 /**
  * Таблиця API компонента.
@@ -19,6 +20,9 @@ const props = defineProps<{
 
 defineSlots<Record<string, never>>()
 
+// До першого await: після нього екземпляр компонента вже недоступний.
+const uid = useId()
+
 const pageComponent = inject<string | undefined>('docsPageComponent', undefined)
 const pageEmitDescriptions = inject<Record<string, string>>('docsPageEmitDescriptions', {})
 
@@ -36,22 +40,39 @@ interface MetaNamed {
   type?: string
   description?: string
 }
+interface MetaSlot extends MetaNamed {
+  /**
+   * Те, що слот віддає в шаблон, по одному полю. Суцільний `{ … }` на дев'ять
+   * полів в одній комірці ніхто не читає.
+   */
+  fields?: string[]
+}
 
 const { data: meta } = await useAsyncData(
   () => `component-meta:${target.value}`,
   async () => {
     if (!target.value) return null
     return await $fetch<{
-      meta?: { props?: MetaProp[]; events?: MetaNamed[]; slots?: MetaNamed[]; exposed?: MetaNamed[] }
+      meta?: { props?: MetaProp[]; events?: MetaNamed[]; slots?: MetaSlot[]; exposed?: MetaNamed[] }
     }>(`/api/component-meta/${target.value}`)
   },
   { watch: [target] },
 )
 
-const propRows = computed(() => meta.value?.meta?.props ?? [])
-const eventRows = computed(() => meta.value?.meta?.events ?? [])
-const slotRows = computed(() => meta.value?.meta?.slots ?? [])
-const exposedRows = computed(() => meta.value?.meta?.exposed ?? [])
+interface ApiRow {
+  name: string
+  /** Перелік значень, поля слота чи один суцільний тип — кожен окремим чипом. */
+  types: string[]
+  default?: string
+  required?: boolean
+  description?: string
+}
+interface ApiSection {
+  id: 'props' | 'events' | 'slots' | 'exposed'
+  title: string
+  typeTitle: string
+  rows: ApiRow[]
+}
 
 /**
  * Літеральний union розбиваємо на чипи.
@@ -60,126 +81,104 @@ const exposedRows = computed(() => meta.value?.meta?.exposed ?? [])
  * те, по що читач відкриває таблицю. Аліас (`Variant`) сюди не потрапляє,
  * бо в компонентах union оголошується інлайново в defineProps.
  */
-function unionMembers(type: string): string[] | null {
-  if (!type.includes('|')) return null
-  const parts = type.split('|').map((s) => s.trim())
-  return parts.every((p) => /^["'].*["']$/.test(p)) ? parts.map((p) => p.slice(1, -1)) : null
+function typeChips(type = ''): string[] {
+  const parts = type.split('|').map((part) => part.trim())
+  return parts.length > 1 && parts.every((part) => /^["'].*["']$/.test(part)) ? parts.map((part) => part.slice(1, -1)) : [type]
 }
 
-function emitDescription(name: string): string {
-  return pageEmitDescriptions[name] ?? ''
+/** Аргументи події записано кортежем: `[value: string]`. Без даних він порожній. */
+function eventData(type = '[]'): string[] {
+  const inner = type.replace(/^\[|\]$/g, '').trim()
+  return inner ? [inner] : []
 }
+
+const sections = computed(() => {
+  const { props: own = [], events = [], slots = [], exposed = [] } = meta.value?.meta ?? {}
+  const all: ApiSection[] = [
+    {
+      id: 'props',
+      title: 'Props',
+      typeTitle: 'Тип',
+      rows: own.map((row) => ({
+        ...row,
+        types: typeChips(row.type),
+        // Явне undefined у withDefaults означає «не задано» — читачеві це не значення.
+        default: row.default === 'undefined' ? undefined : row.default,
+      })),
+    },
+    {
+      id: 'events',
+      title: 'Події',
+      typeTitle: 'Дані',
+      rows: events.map(({ name, type }) => ({ name, types: eventData(type), description: pageEmitDescriptions[name] })),
+    },
+    {
+      id: 'slots',
+      title: 'Слоти',
+      typeTitle: 'Дані',
+      rows: slots.map(({ name, fields = [], description }) => ({ name, types: fields, description })),
+    },
+    {
+      id: 'exposed',
+      title: 'Доступно через ref',
+      typeTitle: 'Тип',
+      rows: exposed.map(({ name, type, description }) => ({ name, types: type ? [type] : [], description })),
+    },
+  ]
+  return all.filter(({ rows }) => rows.length)
+})
 </script>
 
 <template>
   <div v-if="target" class="not-prose my-6 space-y-8">
-    <section v-if="propRows.length">
-      <h3 class="mb-3 text-base font-semibold text-ink">Props</h3>
+    <p v-if="meta && !sections.length" class="text-sm text-muted">Пропсів, подій і слотів компонент не має.</p>
+
+    <section v-for="{ id, title, typeTitle, rows } in sections" :key="id">
+      <h3 :id="`${uid}-${id}`" class="mb-3 text-base font-semibold text-ink">{{ title }}</h3>
+      <!--
+        На телефоні рядок — картка: назва з типовим значенням зверху, опис на
+        всю ширину. Чотирма колонками опис виїжджав за екран, а він тут
+        головний. Ролі виписано явно: зі зміненим display Safari перестає
+        вважати <table> таблицею.
+      -->
       <div class="overflow-x-auto rounded-card border border-line">
-        <table class="w-full min-w-[36rem] text-sm">
-          <thead>
-            <tr class="border-b border-line bg-subtle text-left">
-              <th class="px-3 py-2 font-medium">Назва</th>
-              <th class="px-3 py-2 font-medium">Тип</th>
-              <th class="px-3 py-2 font-medium">Типово</th>
-              <th class="px-3 py-2 font-medium">Опис</th>
+        <table role="table" :aria-labelledby="`${uid}-${id}`" class="block w-full text-sm md:table md:min-w-[36rem]">
+          <thead role="rowgroup" class="sr-only md:not-sr-only md:table-header-group">
+            <tr role="row" class="border-b border-line bg-subtle text-left">
+              <th role="columnheader" class="px-3 py-2 font-medium">Назва</th>
+              <th role="columnheader" class="px-3 py-2 font-medium">{{ typeTitle }}</th>
+              <th v-if="id === 'props'" role="columnheader" class="px-3 py-2 font-medium">Типово</th>
+              <th role="columnheader" class="px-3 py-2 font-medium">Опис</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="row in propRows" :key="row.name" class="border-b border-line last:border-0">
-              <td class="px-3 py-2 align-top">
+          <tbody role="rowgroup" class="block md:table-row-group">
+            <tr
+              v-for="row in rows"
+              :key="row.name"
+              role="row"
+              class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 border-b border-line p-3 last:border-0 md:table-row"
+            >
+              <td role="cell" class="md:px-3 md:py-2 md:align-top">
                 <code class="font-mono text-xs text-accent">{{ row.name }}</code>
-                <span v-if="row.required" class="ml-1 text-xs text-danger" title="Обов'язковий">*</span>
               </td>
-              <td class="px-3 py-2 align-top">
-                <template v-if="unionMembers(row.type)">
-                  <span
-                    v-for="member in unionMembers(row.type)"
-                    :key="member"
-                    class="mr-1 mb-1 inline-block rounded border border-line bg-subtle px-1.5 py-0.5 font-mono text-xs text-muted"
-                  >{{ member }}</span>
-                </template>
-                <code v-else class="font-mono text-xs text-muted">{{ row.type }}</code>
-              </td>
-              <td class="px-3 py-2 align-top">
-                <code v-if="row.default" class="font-mono text-xs text-muted">{{ row.default }}</code>
+              <td role="cell" class="max-md:order-1 max-md:col-span-2 md:px-3 md:py-2 md:align-top" :class="{ 'max-md:hidden': !row.types.length }">
+                <!-- Значення — в рядок, поля слота — одне під одним. -->
+                <div v-if="row.types.length" class="flex gap-1" :class="id === 'slots' ? 'flex-col items-start' : 'flex-wrap'">
+                  <code v-for="type in row.types" :key="type" class="min-w-0 font-mono text-xs text-muted">{{ type }}</code>
+                </div>
                 <span v-else class="text-xs text-muted">—</span>
               </td>
-              <td class="px-3 py-2 align-top whitespace-pre-line text-muted">{{ row.description || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section v-if="eventRows.length">
-      <h3 class="mb-3 text-base font-semibold text-ink">Події</h3>
-      <div class="overflow-x-auto rounded-card border border-line">
-        <table class="w-full min-w-[30rem] text-sm">
-          <thead>
-            <tr class="border-b border-line bg-subtle text-left">
-              <th class="px-3 py-2 font-medium">Назва</th>
-              <th class="px-3 py-2 font-medium">Payload</th>
-              <th class="px-3 py-2 font-medium">Опис</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in eventRows" :key="row.name" class="border-b border-line last:border-0">
-              <td class="px-3 py-2 align-top">
-                <code class="font-mono text-xs text-accent">{{ row.name }}</code>
+              <td v-if="id === 'props'" role="cell" class="md:px-3 md:py-2 md:align-top">
+                <span v-if="row.required" class="text-xs text-danger">обов'язковий</span>
+                <template v-else-if="row.default">
+                  <span class="text-xs text-muted md:hidden">типово&nbsp;</span>
+                  <code class="font-mono text-xs text-muted">{{ row.default }}</code>
+                </template>
+                <span v-else class="text-xs text-muted max-md:hidden">—</span>
               </td>
-              <td class="px-3 py-2 align-top">
-                <code class="font-mono text-xs text-muted">{{ row.type }}</code>
+              <td role="cell" class="text-muted max-md:order-2 max-md:col-span-2 md:px-3 md:py-2 md:align-top">
+                <DocsText :text="row.description" />
               </td>
-              <td class="px-3 py-2 align-top text-muted">{{ emitDescription(row.name) || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section v-if="slotRows.length">
-      <h3 class="mb-3 text-base font-semibold text-ink">Слоти</h3>
-      <div class="overflow-x-auto rounded-card border border-line">
-        <table class="w-full min-w-[24rem] text-sm">
-          <thead>
-            <tr class="border-b border-line bg-subtle text-left">
-              <th class="px-3 py-2 font-medium">Назва</th>
-              <th class="px-3 py-2 font-medium">Опис</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in slotRows" :key="row.name" class="border-b border-line last:border-0">
-              <td class="px-3 py-2 align-top">
-                <code class="font-mono text-xs text-accent">{{ row.name }}</code>
-              </td>
-              <td class="px-3 py-2 align-top text-muted">{{ row.description || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section v-if="exposedRows.length">
-      <h3 class="mb-3 text-base font-semibold text-ink">Доступно через ref</h3>
-      <div class="overflow-x-auto rounded-card border border-line">
-        <table class="w-full min-w-[30rem] text-sm">
-          <thead>
-            <tr class="border-b border-line bg-subtle text-left">
-              <th class="px-3 py-2 font-medium">Назва</th>
-              <th class="px-3 py-2 font-medium">Тип</th>
-              <th class="px-3 py-2 font-medium">Опис</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in exposedRows" :key="row.name" class="border-b border-line last:border-0">
-              <td class="px-3 py-2 align-top">
-                <code class="font-mono text-xs text-accent">{{ row.name }}</code>
-              </td>
-              <td class="px-3 py-2 align-top">
-                <code class="font-mono text-xs text-muted">{{ row.type }}</code>
-              </td>
-              <td class="px-3 py-2 align-top text-muted">{{ row.description || '—' }}</td>
             </tr>
           </tbody>
         </table>

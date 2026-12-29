@@ -2,6 +2,8 @@
 title: PageHeader
 description: Шапка сторінки чи розділу — крихти, назва, опис, метадані, дії й вкладки в одному каркасі.
 component: UiPageHeader
+dependsOn:
+  - app/composables/useUiText.ts
 emitDescriptions:
 status: stable
 order: 5

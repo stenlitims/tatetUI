@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiNavigationMenu from '~/components/ui/UiNavigationMenu.vue'
 
 const openItem = shallowRef<string | null>(null)
 const selected = shallowRef('Огляд')
@@ -19,6 +20,8 @@ const items = [
 </script>
 
 <template>
-  <UiNavigationMenu v-model="openItem" :items="items" @select="selected = $event.label" />
-  <p class="mt-6 text-sm text-muted">Останній вибір: {{ selected }}</p>
+  <div class="flex flex-col items-center gap-4">
+    <UiNavigationMenu v-model="openItem" :items="items" @select="selected = $event.label" />
+    <p class="text-sm text-muted">Останній вибір: {{ selected }}</p>
+  </div>
 </template>

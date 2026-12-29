@@ -36,6 +36,12 @@ function loadEmpty() {
       <UiButton size="sm" @click="loadData">Завантажити дані</UiButton>
       <UiButton size="sm" variant="outline" @click="loadEmpty">Порожній результат</UiButton>
     </div>
-    <UiTable :headers="headers" :items="items" :loading="loading" empty-text="Файлів не знайдено" />
+    <UiTable
+      :headers="headers"
+      :items="items"
+      :loading="loading"
+      empty-text="Файлів не знайдено"
+      aria-label="Файли"
+    />
   </div>
 </template>

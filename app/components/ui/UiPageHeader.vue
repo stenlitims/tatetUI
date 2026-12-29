@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '~/composables/useUiText'
 import { NuxtLink } from '#components'
 
 const props = withDefaults(
@@ -85,7 +86,7 @@ const TITLE_SIZES: Record<Size, string> = {
       >
         <path d="m15 18-6-6 6-6" />
       </svg>
-      {{ backLabel }}
+      {{ uiText(backLabel) }}
     </NuxtLink>
 
     <!--
@@ -106,7 +107,7 @@ const TITLE_SIZES: Record<Size, string> = {
           >
             <slot name="title">{{ title }}</slot>
           </component>
-          <p v-if="description" class="mt-1 max-w-3xl text-sm text-muted sm:text-base">
+          <p v-if="description" class="mt-1 max-w-3xl text-sm break-words text-muted sm:text-base">
             {{ description }}
           </p>
           <div v-if="$slots.meta" class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted">
@@ -115,7 +116,9 @@ const TITLE_SIZES: Record<Size, string> = {
         </div>
       </div>
 
-      <div v-if="$slots.actions" class="flex shrink-0 flex-wrap items-center gap-2">
+      <!-- max-w-full: без межі ряд дій не вужчий за всі кнопки разом, і на
+           телефоні вони виходили за край замість перейти на другий рядок. -->
+      <div v-if="$slots.actions" class="flex max-w-full shrink-0 flex-wrap items-center gap-2">
         <slot name="actions" />
       </div>
     </div>

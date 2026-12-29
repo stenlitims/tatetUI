@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import UiButton from '~/components/ui/UiButton.vue'
+import UiSwipeStack from '~/components/ui/UiSwipeStack.vue'
 
 const threads = [
   { id: 1, title: 'Дизайн', preview: 'Нові макети вже в теці' },

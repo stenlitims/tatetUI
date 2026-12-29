@@ -8,7 +8,7 @@ import UiButton from '~/components/ui/UiButton.vue'
   підкладці вона не стає білою коробкою, як outline з непрозорим bg-card.
 -->
 <template>
-  <div class="grid w-full max-w-md gap-4">
+  <div class="grid w-full max-w-md grid-cols-1 gap-4">
     <div class="rounded-card border border-line bg-card p-5 shadow-card">
       <p class="font-semibold text-ink">Опублікувати чернетку?</p>
       <p class="mt-1 text-sm text-muted">Сторінку побачить уся команда.</p>

@@ -24,11 +24,26 @@
 
 @layer base {
   .ui-prose.ui-prose {
+    /* Копії для mark нижче: змінна не може посилатися сама на себе. */
+    --prose-ink-muted: var(--ink-muted);
+    --prose-accent: var(--accent);
+    --prose-success: var(--success);
+    --prose-warning: var(--warning);
+    --prose-danger: var(--danger);
+
     line-height: 1.6;
     color: var(--ink);
   }
 
-  .ui-prose.ui-prose > :last-child {
+  /* Відступи — між блоками, а не навколо них: ні зайвої смуги над першим
+     заголовком, ні порожнього рядка внизу цитати чи комірки. */
+  .ui-prose.ui-prose > :first-child,
+  .ui-prose.ui-prose :is(li, th, td, blockquote) > :first-child {
+    margin-top: 0;
+  }
+
+  .ui-prose.ui-prose > :last-child,
+  .ui-prose.ui-prose :is(li, th, td, blockquote) > :last-child {
     margin-bottom: 0;
   }
 
@@ -55,7 +70,7 @@
 
   /* em, а не px: за кореня 15px абсолютні 32px не масштабуються разом із
      контекстом, у який вмонтовано вміст. */
-  .ui-prose.ui-prose h1 { font-size: 2em; margin-top: 0; }
+  .ui-prose.ui-prose h1 { font-size: 2em; }
   .ui-prose.ui-prose h2 { font-size: 1.5em; }
   .ui-prose.ui-prose h3 { font-size: 1.25em; }
 
@@ -66,10 +81,20 @@
     color: var(--ink);
   }
 
+  /* Порожній рядок редактора зберігається як <p></p>, а той на сторінці не має
+     висоти: абзаци, розведені Enter, знову злипалися б. */
+  .ui-prose.ui-prose p:empty::before {
+    content: '\200b';
+  }
+
+  /* Зображення — блок посередині, доки абзацу не задали вирівнювання. */
   .ui-prose.ui-prose p img {
     margin-left: auto;
     margin-right: auto;
   }
+
+  .ui-prose.ui-prose p:is([style*='text-align: left'], [style*='text-align:left']) img { margin-left: 0; }
+  .ui-prose.ui-prose p:is([style*='text-align: right'], [style*='text-align:right']) img { margin-right: 0; }
 
   /* Пресети з дропдауна «Стиль» у тулбарі. Вигляд задає ВИКЛЮЧНО CSS —
      раніше він ще й дублювався inline-стилем із розділу renderHTML, з
@@ -97,28 +122,10 @@
     color: var(--ink-muted);
   }
 
-  .ui-prose.ui-prose p.typography-label {
-    font-size: 0.75em;
-    line-height: 1.25;
-    margin-bottom: 0.4em;
-    font-weight: 600;
-    letter-spacing: -0.025em;
-  }
-
   .ui-prose.ui-prose p.typography-muted {
     font-size: 0.75em;
     line-height: 1.25;
     margin-bottom: 0.4em;
-    color: var(--ink-muted);
-  }
-
-  .ui-prose.ui-prose p.typography-overline {
-    font-size: 0.75em;
-    line-height: 1.25;
-    margin-bottom: 0.4em;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    font-weight: 500;
     color: var(--ink-muted);
   }
 
@@ -136,16 +143,31 @@
     світлої палітри в редакторі. Токенний колір тексту був би невидимим на
     ньому в темній темі, тож тут потрібен фіксований темний. Не «виправляйте»
     на var(--ink).
+
+    З тієї ж причини кольори тексту всередині маркера темнішають: у темній
+    темі токени світлі, і червоне слово на жовтому тлі зникало б. Де браузер не
+    знає oklch(from …), текст лишається темним — без кольору, але читабельним.
   */
   .ui-prose.ui-prose mark {
+    --ink-muted: oklch(from var(--prose-ink-muted) min(l, 0.45) c h);
+    --accent: oklch(from var(--prose-accent) min(l, 0.45) c h);
+    --success: oklch(from var(--prose-success) min(l, 0.45) c h);
+    --warning: oklch(from var(--prose-warning) min(l, 0.45) c h);
+    --danger: oklch(from var(--prose-danger) min(l, 0.45) c h);
+
     padding: 0 0.15em;
     border-radius: 0.15em;
     color: rgb(17 24 39);
   }
 
+  /* Під маркером посилання темне, як і решта тексту: впізнати його можна лише за лінією. */
+  .ui-prose.ui-prose :is(a mark, mark a) { text-decoration: underline; }
+
+  /* Рамка, а не саме лише тло: воно майже збігається з карткою, і відступи
+     всередині коду читалися як зайві пробіли навколо слова. */
   .ui-prose.ui-prose code {
     padding: 0.125em 0.375em;
-    border: none;
+    border: 1px solid var(--line);
     border-radius: 0.25em;
     font-size: 0.875em;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -165,6 +187,7 @@
 
   .ui-prose.ui-prose pre code {
     padding: 0;
+    border: none;
     border-radius: 0;
     background-color: transparent;
     color: inherit;
@@ -196,7 +219,6 @@
 
   /* Вкладені списки не мають подвійного нижнього відступу. */
   .ui-prose.ui-prose li > :is(ul, ol) { margin-bottom: 0; }
-  .ui-prose.ui-prose li > p:last-child { margin-bottom: 0; }
 
   /* ---- Цитати ------------------------------------------------------ */
 
@@ -209,28 +231,32 @@
     color: var(--ink-muted);
   }
 
-  .ui-prose.ui-prose blockquote > p:last-child { margin-bottom: 0; }
-
   /*
     Варіанти цитат. Ключ — data-blockquote-type, який переживає серверну
-    санітизацію: у allowlist сануйзерів є data-атрибути, але немає ні div,
+    санітизацію: у allowlist санітайзерів є data-атрибути, але немає ні div,
     ні mask-image. Саме тому іконка тут, а не в розмітці.
 
     Вісім успадкованих варіантів зведено до п'яти — рівно стільки статусних
     родин токенів у бібліотеці. Три зайві (note, tip, caution) лягали на ті
     самі кольори, тобто були синонімами, які існували лише щоб їх плутали.
-    Старі назви лишаються псевдонімами НА ВХОДІ, у розширенні редактора.
+    Редактор замінює старі назви під час відкриття, а тут вони лишаються
+    псевдонімами: статті з бази ніхто не перезберігає заради назви цитати.
+
+    Іконка — абсолютна, а місце під неї дає відступ. Поки цитата була
+    flex-рядком, кожен її абзац ставав окремою колонкою: два абзаци стояли
+    поруч, а не один під одним.
   */
   .ui-prose.ui-prose blockquote[data-blockquote-type] {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.75em;
+    position: relative;
+    padding-left: 3.25em;
     color: var(--ink);
   }
 
   .ui-prose.ui-prose blockquote[data-blockquote-type]::before {
     content: '';
-    flex-shrink: 0;
+    position: absolute;
+    top: 0.8em;
+    left: 1em;
     width: 1.5em;
     height: 1.5em;
     user-select: none;
@@ -242,15 +268,8 @@
     mask-size: contain;
   }
 
-  .ui-prose.ui-prose blockquote[data-show-icon='false']::before {
-    display: none;
-  }
-
-  /* min-width: 0 — інакше довге слово всередині flex-цитати не переноситься
-     і розтягує її за межі контейнера. */
-  .ui-prose.ui-prose blockquote[data-blockquote-type] > * {
-    min-width: 0;
-  }
+  .ui-prose.ui-prose blockquote[data-show-icon='false'] { padding-left: 1em; }
+  .ui-prose.ui-prose blockquote[data-show-icon='false']::before { display: none; }
 
   .ui-prose.ui-prose blockquote[data-blockquote-type='quote'] {
     background-color: var(--neutral-bg);
@@ -263,34 +282,34 @@
     mask-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M6%2017h3l2-4V7H5v6h3zm8%200h3l2-4V7h-6v6h3z' fill='black'/%3E%3C/svg%3E");
   }
 
-  .ui-prose.ui-prose blockquote[data-blockquote-type='info'] {
+  .ui-prose.ui-prose blockquote:is([data-blockquote-type='info'], [data-blockquote-type='note']) {
     background-color: var(--info-bg);
     border-left-color: var(--info);
   }
 
-  .ui-prose.ui-prose blockquote[data-blockquote-type='info']::before {
+  .ui-prose.ui-prose blockquote:is([data-blockquote-type='info'], [data-blockquote-type='note'])::before {
     background-color: var(--info);
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M11%207h2v2h-2zm0%204h2v6h-2zm1-9C6.48%202%202%206.48%202%2012s4.48%2010%2010%2010%2010-4.48%2010-10S17.52%202%2012%202zm0%2018c-4.41%200-8-3.59-8-8s3.59-8%208-8%208%203.59%208%208-3.59%208-8%208z' fill='black'/%3E%3C/svg%3E");
     mask-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M11%207h2v2h-2zm0%204h2v6h-2zm1-9C6.48%202%202%206.48%202%2012s4.48%2010%2010%2010%2010-4.48%2010-10S17.52%202%2012%202zm0%2018c-4.41%200-8-3.59-8-8s3.59-8%208-8%208%203.59%208%208-3.59%208-8%208z' fill='black'/%3E%3C/svg%3E");
   }
 
-  .ui-prose.ui-prose blockquote[data-blockquote-type='success'] {
+  .ui-prose.ui-prose blockquote:is([data-blockquote-type='success'], [data-blockquote-type='tip']) {
     background-color: var(--success-bg);
     border-left-color: var(--success);
   }
 
-  .ui-prose.ui-prose blockquote[data-blockquote-type='success']::before {
+  .ui-prose.ui-prose blockquote:is([data-blockquote-type='success'], [data-blockquote-type='tip'])::before {
     background-color: var(--success);
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M12%202C6.48%202%202%206.48%202%2012s4.48%2010%2010%2010%2010-4.48%2010-10S17.52%202%2012%202zm-2%2015l-5-5%201.41-1.41L10%2014.17l7.59-7.59L19%208l-9%209z' fill='black'/%3E%3C/svg%3E");
     mask-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M12%202C6.48%202%202%206.48%202%2012s4.48%2010%2010%2010%2010-4.48%2010-10S17.52%202%2012%202zm-2%2015l-5-5%201.41-1.41L10%2014.17l7.59-7.59L19%208l-9%209z' fill='black'/%3E%3C/svg%3E");
   }
 
-  .ui-prose.ui-prose blockquote[data-blockquote-type='warning'] {
+  .ui-prose.ui-prose blockquote:is([data-blockquote-type='warning'], [data-blockquote-type='caution']) {
     background-color: var(--warning-bg);
     border-left-color: var(--warning);
   }
 
-  .ui-prose.ui-prose blockquote[data-blockquote-type='warning']::before {
+  .ui-prose.ui-prose blockquote:is([data-blockquote-type='warning'], [data-blockquote-type='caution'])::before {
     background-color: var(--warning);
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1%2021h22L12%202%201%2021zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z' fill='black'/%3E%3C/svg%3E");
     mask-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1%2021h22L12%202%201%2021zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z' fill='black'/%3E%3C/svg%3E");
@@ -330,14 +349,24 @@
     -webkit-overflow-scrolling: touch;
   }
 
+  /*
+    Таблиця редактора — один <tbody>. Він і стає справжньою таблицею на всю
+    ширину: блок <table> лише прокручується, а рядки всередині нього стискалися
+    до вмісту. Таблицю з <thead> не чіпаємо — її частини розійшлися б на дві.
+  */
+  .ui-prose.ui-prose table > tbody:only-child {
+    display: table;
+    width: 100%;
+  }
+
   .ui-prose.ui-prose :is(th, td) {
+    /* Порожня колонка поруч із довгим текстом інакше вужча за курсор. */
+    min-width: 3em;
     padding: 0.5em;
     border: 1px solid var(--line);
     text-align: left;
     color: var(--ink);
   }
-
-  .ui-prose.ui-prose :is(th, td) > p:last-child { margin-bottom: 0; }
 
   .ui-prose.ui-prose th {
     background-color: var(--bg-subtle);

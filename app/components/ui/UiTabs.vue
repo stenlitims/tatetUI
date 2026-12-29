@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { useSlidingIndicator } from '~/composables/useSlidingIndicator'
 import { uiText } from '~/composables/useUiText'
-import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onMounted, reactive, ref, useId, watch } from 'vue'
 
 export interface TabItem {
   id: string
@@ -38,6 +39,12 @@ const props = withDefaults(
      * нічого не синхронізує.
      */
     queryParam?: string
+    /**
+     * Не прибирати панель, яку вже відкривали: вона лишається в DOM схованою,
+     * тож незбережене введення переживає перемикання. Діє для панелей із
+     * власним слотом `panel-<id>`; ще не відкриті не рендеряться й так.
+     */
+    keepMounted?: boolean
     /** Доступна назва для `role="tablist"`. */
     ariaLabel?: string
   }>(),
@@ -47,20 +54,24 @@ const props = withDefaults(
     size: 'md',
     orientation: 'horizontal',
     queryParam: undefined,
+    keepMounted: false,
     ariaLabel: 'Вкладки',
   },
 )
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
-  /** Користувач перемкнув вкладку: клік, клавіатура або «Назад/Вперед» у браузері. */
+  /** Користувач перемкнув вкладку: клік, клавіатура або адреса — посилання з `?tab=`, «Назад/Вперед». */
   change: [id: string]
 }>()
 
-defineSlots<{
+const slots = defineSlots<{
   /** Вміст активної панелі, якщо не задано слот `panel-<id>`. */
   default?: () => unknown
-  /** `panel-<id>` — вміст панелі вкладки з цим id. Рендериться лише активна. */
+  /**
+   * `panel-<id>` — вміст панелі вкладки з цим id. Рендериться лише активна, а
+   * з `keepMounted` — і вже відкриті, сховані.
+   */
   [key: `panel-${string}`]: () => unknown
   /** `tab-<id>` — власний вміст усередині семантичної кнопки вкладки. */
   [key: `tab-${string}`]: (props: { tab: TabItem; active: boolean }) => unknown
@@ -74,7 +85,7 @@ defineSlots<{
  * просто нічого не синхронізує.
  */
 interface QueryRouter {
-  currentRoute: { value: { query: Record<string, unknown> } }
+  currentRoute: { value: { path: string; query: Record<string, unknown> } }
   replace(to: { query: Record<string, unknown> }): unknown
 }
 
@@ -101,42 +112,12 @@ function tabButtons(): HTMLElement[] {
 
 const buttonFor = (id: string) => tabButtons().find((element) => element.id === tabDomId(id))
 
-/*
- * Індикатор активної вкладки — один елемент, що КОВЗАЄ між кнопками, а не
- * межа на кожній кнопці окремо. Око тоді бачить переміщення, а не
- * зникнення в одному місці й появу в іншому: зрозуміліше, куди перейшли.
- *
- * До монтування (SSR, перший кадр) індикатора немає — межу малює сама
- * активна кнопка, тож прередерений HTML виглядає так само. Після
- * вимірювання кнопка віддає межу індикатору.
- */
-const indicator = ref<{ left: number; top: number; width: number; height: number } | null>(null)
-let resizeObserver: ResizeObserver | null = null
-
-function measureIndicator() {
-  const button = buttonFor(active.value)
-  if (!button || !tablistEl.value) {
-    indicator.value = null
-    return
-  }
-  const next = {
-    left: button.offsetLeft,
-    top: button.offsetTop,
-    width: button.offsetWidth,
-    height: button.offsetHeight,
-  }
-  const current = indicator.value
-  // Observer дзвонить на кожну кнопку окремо — без порівняння кожен дзвінок
-  // давав би зайвий ререндер з тими самими числами.
-  if (
-    current
-    && current.left === next.left
-    && current.top === next.top
-    && current.width === next.width
-    && current.height === next.height
-  ) return
-  indicator.value = next
-}
+// Індикатор, що ковзає між вкладками, — спільний з UiToggleGroup.
+const { rect: indicator, start: startIndicator, refresh: refreshIndicator } = useSlidingIndicator(
+  () => tablistEl.value,
+  tabButtons,
+  () => buttonFor(active.value),
+)
 
 const indicatorStyle = computed(() => {
   if (!indicator.value) return undefined
@@ -149,25 +130,22 @@ const indicatorStyle = computed(() => {
     : { transform: `translateX(${left}px)`, width: `${width}px` }
 })
 
-/*
- * Спостерігаємо КОЖНУ кнопку, а не лише список. У underline список —
- * блочний flex на всю ширину контейнера: коли вкладка ширшає (довантажився
- * веб-шрифт, у слоті `tab-<id>` виріс лічильник), розмір списку не
- * змінюється, observer мовчить, і індикатор лишається під старою шириною.
- */
-function observeTabs() {
-  if (!resizeObserver || !tablistEl.value) return
-  resizeObserver.disconnect()
-  resizeObserver.observe(tablistEl.value)
-  for (const button of tabButtons()) resizeObserver.observe(button)
-}
-
 const firstEnabled = computed(
   () => props.tabs.find((tab) => !tab.disabled)?.id ?? props.tabs[0]?.id ?? '',
 )
 const isEnabledId = (id: string | undefined): id is string =>
   !!id && props.tabs.some((tab) => tab.id === id && !tab.disabled)
 const active = ref(isEnabledId(props.modelValue) ? props.modelValue : firstEnabled.value)
+
+/*
+ * Панелі, які вже відкривали, — для keepMounted. Спільний слот default сюди не
+ * входить: він один на всі вкладки, і в схованій панелі була б його друга копія.
+ */
+const opened = reactive(new Set<string>())
+watch(active, (id) => opened.add(id), { immediate: true })
+
+const isRendered = (id: string) =>
+  id === active.value || (props.keepMounted && opened.has(id) && !!slots[`panel-${id}`])
 
 function queryValue(): string | undefined {
   if (!props.queryParam) return undefined
@@ -194,18 +172,29 @@ function syncQuery(id: string) {
  *
  * source вирішує лише побічні ефекти:
  *   user    — клік чи клавіатура: v-model, change, URL;
- *   history — «Назад/Вперед»: v-model і change, URL уже правильний;
+ *   history — перехід за адресою: v-model і change, URL уже правильний;
  *   restore — ?param= при монтуванні: лише v-model, це не дія користувача;
  *   model   — v-model змінили згори: лише URL, батько значення вже знає.
  */
 type Source = 'user' | 'history' | 'restore' | 'model'
 
+/** Вкладка з URL, якої ще немає у списку: перейдемо, щойно вона довантажиться. */
+let awaited: string | undefined
+
 function setActive(id: string, source: Source) {
   if (id === active.value || !isEnabledId(id)) return
+  awaited = undefined
   active.value = id
   if (source !== 'model') emit('update:modelValue', id)
   if (source === 'user' || source === 'history') emit('change', id)
   if (source === 'user' || source === 'model') syncQuery(id)
+}
+
+function followQuery(value: string | undefined, source: 'history' | 'restore') {
+  // Адреса без параметра — перша вкладка: саме для неї він і не пишеться.
+  const id = value ?? firstEnabled.value
+  setActive(id, source)
+  awaited = isEnabledId(id) ? undefined : id
 }
 
 watch(
@@ -215,27 +204,39 @@ watch(
     if (isEnabledId(value)) setActive(value, 'model')
     // Вимкнена чи неіснуюча вкладка не показується — і батько має про це
     // дізнатися, інакше його v-model розходиться з тим, що на екрані.
-    else emit('update:modelValue', active.value)
+    else if (props.tabs.length) emit('update:modelValue', active.value)
   },
 )
 
 watch(
   () => props.tabs,
   () => {
+    // Порожній список — вкладки ще вантажаться, і виправляти нічого. Раніше
+    // v-model скидався на '', а далі на першу вкладку, і ?tab= зникав з URL.
+    if (!props.tabs.length) return
+    if (isEnabledId(awaited)) return followQuery(awaited, 'restore')
     if (isEnabledId(active.value)) return
-    const next = firstEnabled.value
+    const next = isEnabledId(props.modelValue) ? props.modelValue : firstEnabled.value
     active.value = next
-    if (next) emit('update:modelValue', next)
-    if (isEnabledId(next)) syncQuery(next)
+    if (next !== props.modelValue) emit('update:modelValue', next)
+    // Чисту адресу не чіпаємо: replace заради неї скинув би і #якір.
+    if (isEnabledId(next) && queryValue() !== undefined) syncQuery(next)
   },
   { deep: true },
 )
 
-// «Назад/Вперед» у браузері: вкладка слідує за URL. Відсутній параметр
-// свідомо ігноруємо — сторінка, що йде під час page-transition, бачить URL
-// НАСТУПНОЇ сторінки і інакше перемикалась би на першу вкладку.
+/** Адреса сторінки з вкладками — відрізнити її чисту адресу від чужої. */
+let ownPath: string | undefined
+
+/*
+ * Вкладка слідує за адресою: посилання на ?tab=, «Назад/Вперед». Чиста адреса
+ * ТІЄЇ САМОЇ сторінки — це перша вкладка: без цього «Назад» після посилання
+ * на ?tab=b повертало адресу, а на екрані лишалася b. Іншу сторінку минаємо:
+ * та, що йде під час page-transition, бачить уже адресу наступної й
+ * перемикалась би в людини на очах.
+ */
 watch(queryValue, (value) => {
-  if (value !== undefined) setActive(value, 'history')
+  if (value !== undefined || router?.currentRoute.value.path === ownPath) followQuery(value, 'history')
 })
 
 function select(id: string) {
@@ -248,24 +249,19 @@ onMounted(() => {
    * ?tab=, і клієнт, що читав параметр ще до гідрації, отримував
    * розбіжність: стара вкладка лишалася з активними класами поруч із новою.
    */
+  const shown = active.value
   const fromQuery = queryValue()
-  if (isEnabledId(fromQuery) && fromQuery !== active.value) setActive(fromQuery, 'restore')
+  if (fromQuery !== undefined) followQuery(fromQuery, 'restore')
+  ownPath = router?.currentRoute.value.path
   // Невалідний modelValue (неіснуюча чи вимкнена вкладка) — повідомити
   // батька, що показано насправді.
-  else if (props.modelValue !== undefined && props.modelValue !== active.value) {
-    emit('update:modelValue', active.value)
+  if (active.value === shown && props.tabs.length && props.modelValue !== undefined && props.modelValue !== shown) {
+    emit('update:modelValue', shown)
   }
 
-  measureIndicator()
-  // Ширина кнопки міняється зі шрифтом і переносом — індикатор мусить
-  // слідувати, інакше після зміни вікна він стоїть під сусіднім словом.
-  if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => measureIndicator())
-    observeTabs()
-  }
+  startIndicator()
+  revealActive('instant')
 })
-
-onBeforeUnmount(() => resizeObserver?.disconnect())
 
 // Після будь-якої зміни активної вкладки чи набору кнопок — переміряти.
 // nextTick: кнопки вже мають бути в DOM у новому складі.
@@ -273,13 +269,36 @@ watch(
   [active, () => props.tabs, () => props.variant, () => props.size, () => props.orientation],
   () =>
     void nextTick(() => {
-      observeTabs()
-      measureIndicator()
+      refreshIndicator()
+      revealActive()
     }),
   { deep: true },
 )
 
+/** Стільки лишаємо видимим від сусідки: рівно обрізаний ряд здається повним. */
+const NEIGHBOUR_PEEK = 24
+
+/*
+ * Активна вкладка — завжди в полі зору: зі збереженого ?tab= чи з v-model
+ * відкривалася та, що за краєм смуги, і було не видно, де ти. Рухаємо лише
+ * саму смугу: scrollIntoView прокрутив би й сторінку до вкладок.
+ */
+function revealActive(behavior: ScrollBehavior = 'auto') {
+  const strip = tablistEl.value?.parentElement
+  const button = buttonFor(active.value)
+  if (!strip || !button || vertical.value || strip.scrollWidth <= strip.clientWidth) return
+  const view = strip.getBoundingClientRect()
+  const tab = button.getBoundingClientRect()
+  const before = tab.left - view.left - NEIGHBOUR_PEEK
+  const after = tab.right - view.right + NEIGHBOUR_PEEK
+  // Початок важливіший за кінець: вкладка може бути ширша за вільне місце.
+  const shift = before < 0 ? before : Math.min(before, Math.max(0, after))
+  if (shift) strip.scrollTo({ left: strip.scrollLeft + shift, behavior })
+}
+
 function onKeydown(event: KeyboardEvent, index: number) {
+  // Alt+← чи Cmd+← — це «Назад» браузера, а не сусідня вкладка.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   const nextKey = vertical.value ? 'ArrowDown' : 'ArrowRight'
   const previousKey = vertical.value ? 'ArrowUp' : 'ArrowLeft'
   if (![nextKey, previousKey, 'Home', 'End'].includes(event.key)) return
@@ -307,11 +326,13 @@ function onKeydown(event: KeyboardEvent, index: number) {
  * Поля вміщують і кільце, і зону (на coarse-вказівнику — вищі), від'ємний
  * марджин компенсує їх, тож верстка навколо не зсувається. scroll-px-1 —
  * той самий відступ, коли фокус докручує вкладку (onScrollerFocusin).
+ * Плавність (revealActive) вимикає prefers-reduced-motion.
  */
 const scrollerClass = computed(() =>
+  // Половина — стеля: довгі назви переносяться, а панелі лишається місце.
   vertical.value
-    ? 'shrink-0'
-    : 'scrollbar-none -m-1 overflow-x-auto p-1 scroll-px-1 pointer-coarse:-my-1.5 pointer-coarse:py-1.5',
+    ? 'max-w-1/2 shrink-0'
+    : 'scrollbar-none -m-1 overflow-x-auto p-1 scroll-px-1 motion-safe:scroll-smooth pointer-coarse:-my-1.5 pointer-coarse:py-1.5',
 )
 
 /*
@@ -342,11 +363,21 @@ const tablistClass = computed(() => {
 
 const indicatorClass = computed(() => {
   if (props.variant === 'pills') {
-    return 'top-0 left-0 rounded-[calc(var(--radius-control)_-_0.125rem)] bg-card shadow-card'
+    return 'top-0 left-0 rounded-[calc(var(--radius-control)_-_0.125rem)] bg-thumb shadow-card'
   }
   return vertical.value
     ? 'top-0 end-0 w-0.5 rounded-full bg-accent-solid'
     : 'bottom-0 left-0 h-0.5 rounded-full bg-accent-solid'
+})
+
+// Вертикальна вкладка росте з назвою на кілька рядків, горизонтальна — ні.
+const heightClass = computed(() => {
+  if (props.variant === 'pills') {
+    if (vertical.value) return props.size === 'sm' ? 'min-h-8 md:min-h-7' : 'min-h-9 md:min-h-8'
+    return props.size === 'sm' ? 'h-8 md:h-7' : 'h-9 md:h-8'
+  }
+  if (vertical.value) return props.size === 'sm' ? 'min-h-9 md:min-h-8' : 'min-h-10 md:min-h-9'
+  return props.size === 'sm' ? 'h-9 md:h-8' : 'h-10 md:h-9'
 })
 
 function tabClass(tab: TabItem) {
@@ -355,24 +386,26 @@ function tabClass(tab: TabItem) {
     // relative — і для індикатора pills (кнопка над підкладкою), і для
     // невидимої зони дотику нижче: без нього ::after прив'язувався до
     // контейнера прокрутки, а не до кнопки.
-    'relative inline-flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-    vertical.value ? 'justify-start text-left' : 'justify-center',
+    'relative inline-flex items-center gap-1.5 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    vertical.value ? 'min-w-0 justify-start break-words py-1.5 text-left' : 'justify-center whitespace-nowrap',
     // Невидима зона на дотику: щонайменше 45×45 і не вужча за саму кнопку —
     // широка вертикальна вкладка інакше мала б зону лише посередині.
     "pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-[''] pointer-coarse:after:h-12 pointer-coarse:after:w-[max(100%,3rem)]",
     tab.disabled ? 'cursor-not-allowed opacity-50' : '',
     props.variant === 'underline'
       ? [
-          props.size === 'sm' ? 'h-9 px-3 text-sm md:h-8' : 'h-10 px-3.5 text-sm md:h-9',
+          heightClass.value,
+          props.size === 'sm' ? 'px-3 text-sm' : 'px-3.5 text-sm',
           vertical.value ? 'rounded-s-control border-e-2' : 'rounded-t-control border-b-2',
           isActive
             ? [indicator.value ? 'border-transparent' : 'border-accent-solid', 'text-accent']
             : 'border-transparent text-muted hover:border-line-strong hover:text-ink',
         ]
       : [
-          props.size === 'sm' ? 'h-8 px-3 text-xs md:h-7' : 'h-9 px-3.5 text-sm md:h-8',
+          heightClass.value,
+          props.size === 'sm' ? 'px-3 text-xs' : 'px-3.5 text-sm',
           'rounded-[calc(var(--radius-control)_-_0.125rem)]',
-          isActive ? [indicator.value ? '' : 'bg-card shadow-card', 'text-ink'] : 'text-muted hover:text-ink',
+          isActive ? [indicator.value ? '' : 'bg-thumb shadow-card', 'text-ink'] : 'text-muted hover:text-ink',
         ],
   ]
 }
@@ -406,7 +439,7 @@ function tabClass(tab: TabItem) {
             type="button"
             role="tab"
             :aria-selected="tab.id === active"
-            :aria-controls="panelDomId(tab.id)"
+            :aria-controls="isRendered(tab.id) ? panelDomId(tab.id) : undefined"
             :tabindex="tab.id === active ? 0 : -1"
             :disabled="tab.disabled"
             :class="tabClass(tab)"
@@ -425,10 +458,11 @@ function tabClass(tab: TabItem) {
          інакше недосяжна з клавіатури — Tab з вкладки перестрибував би її. -->
     <template v-for="tab in tabs" :key="tab.id">
       <div
-        v-if="tab.id === active"
+        v-if="isRendered(tab.id)"
         :id="panelDomId(tab.id)"
         role="tabpanel"
         tabindex="0"
+        :hidden="tab.id !== active"
         :aria-labelledby="tabDomId(tab.id)"
         :class="vertical ? 'min-w-0 flex-1' : 'mt-4'"
       >

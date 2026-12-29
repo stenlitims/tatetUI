@@ -6,12 +6,16 @@
   сумісний, а доступ `item[key]` лишається без приведень.
 -->
 <script setup lang="ts" generic="T extends Record<string, any>">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, useSlots, watch } from 'vue'
+import { uiText } from '~/composables/useUiText'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useSlots, watch } from 'vue'
 import UiCheckbox from './UiCheckbox.vue'
 import UiSkeleton from './UiSkeleton.vue'
 import TableColumnSettings from './table/ColumnSettings.vue'
+import TableMobileSort from './table/MobileSort.vue'
 import {
+  fromNestedControl,
   keysBetween,
+  selectingTextIn,
   selectionState,
   subtractKeys,
   unionKeys,
@@ -176,6 +180,11 @@ const props = withDefaults(
      * власному тулбарі споживача.
      */
     selectionBar?: boolean
+    /**
+     * Доступна назва таблиці для скрінрідера: «Замовлення», «Платежі». Без
+     * неї у списку таблиць сторінки вона безіменна.
+     */
+    ariaLabel?: string
   }>(),
   {
     keyRow: 'id',
@@ -211,7 +220,11 @@ defineSlots<{
   'mobile-card'?: (props: { item: T }) => unknown
   /** Показується замість «Даних немає». */
   empty?: () => unknown
-  /** Дії в панелі «Вибрано N». `clear` знімає виділення. */
+  /**
+   * Дії в панелі «Вибрано N». `selected` — усі обрані ключі, зокрема з інших
+   * сторінок; `items` — лише ті з обраних рядків, що є в поточному `items`.
+   * `clear` знімає виділення.
+   */
   'selection-actions'?: (props: {
     selected: SelectionKey[]
     items: T[]
@@ -320,7 +333,13 @@ interface StoredSettings {
 }
 
 const localHeaders = ref<TableHeader[]>([])
-const localDensity = ref<'sm' | 'md'>(props.density)
+/*
+ * Щільність, яку обрав САМ користувач; null — діє `density` споживача. У
+ * сховище йде лише вибір: раніше туди потрапляла й типова, тож після
+ * першого ж ресайзу колонки споживач уже не міг її змінити.
+ */
+const chosenDensity = ref<'sm' | 'md' | null>(null)
+const localDensity = computed(() => (props.densityToggle && chosenDensity.value) || props.density)
 
 /*
  * Збережена розкладка застосовується ЛИШЕ після монтування.
@@ -382,7 +401,7 @@ function saveSettings() {
   const payload: StoredSettings = {
     schema: SETTINGS_SCHEMA,
     defaults: props.settingsVersion,
-    density: localDensity.value,
+    density: chosenDensity.value ?? undefined,
     headers: localHeaders.value.map((h) => ({
       value: h.value,
       width: h.width,
@@ -410,19 +429,17 @@ function commitHeaders() {
  */
 function reconcile(incoming: TableHeader[]) {
   const settings = loadSettings()
-  localDensity.value = settings?.density ?? props.density
+  chosenDensity.value = settings?.density ?? null
   localHeaders.value = mergeColumnSettings(incoming, settings?.headers ?? null)
 }
 
 /*
  * tableId у джерелах watch обов'язковий: його часто передають динамічно
  * (`group-${id}`) при сталих headers — без цього наступна сутність
- * відкривалася б із розкладкою попередньої. props.density — теж:
- * споживач міняє щільність згори, а без неї reconcile перечитував би її
- * лише разом зі зміною колонок.
+ * відкривалася б із розкладкою попередньої.
  */
 watch(
-  [() => props.headers, () => props.tableId, () => props.density, isMounted],
+  [() => props.headers, () => props.tableId, isMounted],
   ([incoming]) => reconcile(incoming as TableHeader[]),
   { immediate: true, deep: true },
 )
@@ -471,7 +488,7 @@ function toggleAll(next: boolean) {
  * Почергове перемикання кожного рядка діапазону дало б результат, який
  * неможливо передбачити оком.
  */
-let selectionAnchor: SelectionKey | null = null
+let selectionAnchor: { key: SelectionKey; checked: boolean } | null = null
 
 /*
  * UiCheckbox емітить `change: [value: boolean]` без об'єкта події, тож
@@ -482,20 +499,20 @@ const pendingShift = ref(false)
 
 function toggleRow(item: T, next: boolean) {
   const key = keyOf(item)
+  const anchor = pendingShift.value ? selectionAnchor : null
+  pendingShift.value = false
   if (!canSelect(item)) return
 
-  if (pendingShift.value && selectionAnchor !== null) {
-    const range = keysBetween(selectablePageKeys.value, selectionAnchor, key)
-    emit('update:selected', next
-      ? unionKeys(props.selected, range)
-      : subtractKeys(props.selected, range))
+  let range = [key]
+  let checked = next
+  // Якір, що лишився на іншій сторінці, діапазону не дає — це звичайний клік.
+  if (anchor && selectablePageKeys.value.includes(anchor.key)) {
+    range = keysBetween(selectablePageKeys.value, anchor.key, key)
+    checked = anchor.checked
   } else {
-    selectionAnchor = key
-    emit('update:selected', next
-      ? unionKeys(props.selected, [key])
-      : subtractKeys(props.selected, [key]))
+    selectionAnchor = { key, checked: next }
   }
-  pendingShift.value = false
+  emit('update:selected', checked ? unionKeys(props.selected, range) : subtractKeys(props.selected, range))
 }
 
 function clearSelection() {
@@ -513,7 +530,7 @@ function rowSelectionLabel(item: T): string {
   const first = visibleHeaders.value[0]
   const value = first ? item[first.value] : undefined
   const readable = typeof value === 'string' || typeof value === 'number' ? String(value) : String(keyOf(item))
-  return `Обрати рядок ${readable}`
+  return uiText('Обрати рядок {name}', { name: readable })
 }
 
 defineExpose({
@@ -629,6 +646,16 @@ const cornerStyle = computed(() => ({
   height: headHeight.value > 0 ? `${headHeight.value - 1}px` : CORNER_FALLBACK_HEIGHT[localDensity.value],
 }))
 
+/*
+ * scroll-padding — рівно висота липкої шапки. Браузер про sticky не знає:
+ * доскролюючи до сфокусованого рядка чи прапорця вгорі, він ставив його
+ * ПІД шапку.
+ */
+const scrollStyle = computed(() => ({
+  maxHeight: props.fill ? undefined : props.maxHeight,
+  scrollPaddingTop: canStickHeader.value && headHeight.value > 0 ? `${headHeight.value}px` : undefined,
+}))
+
 function onObservedResize(entries: ResizeObserverEntry[]) {
   measure()
   for (const entry of entries) {
@@ -679,7 +706,8 @@ function patchHeader(value: string, patch: Partial<TableHeader>) {
 }
 
 function onResizeStart(event: PointerEvent, header: TableHeader) {
-  if (!isResizable(header)) return
+  // Права кнопка відкриває меню браузера, а не тягне межу.
+  if (event.button !== 0 || !isResizable(header)) return
   // Без цього pointerdown на хваті долетить до кнопки сортування в тому
   // самому <th>, і кожен ресайз перемикав би сортування.
   event.preventDefault()
@@ -731,7 +759,7 @@ function onSettingsHeaders(next: TableHeader[]) {
 }
 
 function onSettingsDensity(next: 'sm' | 'md') {
-  localDensity.value = next
+  chosenDensity.value = next
   saveSettings()
 }
 
@@ -743,7 +771,7 @@ function resetAll() {
       // див. saveSettings
     }
   }
-  localDensity.value = props.density
+  chosenDensity.value = null
   localHeaders.value = mergeColumnSettings(props.headers, null)
   emit('update:headers', localHeaders.value)
 }
@@ -772,6 +800,11 @@ const sortedItems = computed(() => {
     .map((entry) => entry.item)
 })
 
+function applySort(next: TableSort | null) {
+  internalSort.value = next
+  emit('update:sort', next)
+}
+
 function toggleSort(header: TableHeader) {
   if (!header.sortable) return
   const current = internalSort.value
@@ -782,38 +815,19 @@ function toggleSort(header: TableHeader) {
   // Третій клік скидає сортування — інакше повернутися до вихідного
   // порядку можна лише перезавантаженням сторінки.
   else next = null
-
-  internalSort.value = next
-  emit('update:sort', next)
+  applySort(next)
 }
 
-/*
- * Сортування на мобільних картках. Шапка таблиці там схована разом із
- * таблицею, тож без окремого контролу телефон просто втрачав сортування:
- * порядок лишався тим, який встиг обрати десктоп. Нативний <select> —
- * свідомо: на телефоні він відкриває системний вибір (колесо на iOS,
- * аркуш на Android), зручніший за будь-яку власну випадайку.
- */
-const mobileSortId = `${useId()}-mobile-sort`
+// Колонки для сортування над картками — див. table/MobileSort. Схована
+// колонка лишається у списку, поки таблицю нею відсортовано: інакше
+// select показував би порожнє поле замість діючого порядку.
 const mobileSortHeaders = computed(() =>
-  props.mobileCards ? visibleHeaders.value.filter((header) => header.sortable) : [],
+  props.mobileCards
+    ? localHeaders.value.filter(
+        (header) => header.sortable && (header.visible !== false || header.value === internalSort.value?.by),
+      )
+    : [],
 )
-
-function onMobileSortBy(event: Event) {
-  const by = (event.target as HTMLSelectElement).value
-  const header = mobileSortHeaders.value.find((item) => item.value === by)
-  const next: TableSort | null = header ? { by, dir: header.defaultSortDir ?? 'asc' } : null
-  internalSort.value = next
-  emit('update:sort', next)
-}
-
-function flipMobileSortDir() {
-  const current = internalSort.value
-  if (!current) return
-  const next: TableSort = { by: current.by, dir: current.dir === 'asc' ? 'desc' : 'asc' }
-  internalSort.value = next
-  emit('update:sort', next)
-}
 
 function ariaSort(header: TableHeader): 'ascending' | 'descending' | 'none' | undefined {
   if (!header.sortable) return undefined
@@ -824,35 +838,6 @@ function ariaSort(header: TableHeader): 'ascending' | 'descending' | 'none' | un
 /* ---------------------------------------------------------------- */
 /*  Рядки                                                           */
 /* ---------------------------------------------------------------- */
-
-/*
- * Контрол усередині рядка має власну дію. Без цієї перевірки кнопка
- * «Видалити» чи посилання в `cell-*` спершу «відкривали» рядок, а з
- * клавіатури не працювали зовсім: Enter спливав до рядка, і його
- * preventDefault скасовував активацію самої кнопки.
- */
-const NESTED_CONTROL =
-  'a[href],button,input,select,textarea,label,summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[tabindex]:not([tabindex="-1"])'
-
-function fromNestedControl(event: Event): boolean {
-  const target = event.target as Element | null
-  const row = event.currentTarget as Element | null
-  if (!target || !row || target === row) return false
-  const control = target.closest(NESTED_CONTROL)
-  return !!control && control !== row && row.contains(control)
-}
-
-/*
- * Виділений мишею текст — це копіювання, а не клік. Відколи вибір рядків
- * більше не вимикає виділення тексту, інакше спроба скопіювати номер
- * замовлення з клікабельного рядка відкривала б його картку.
- */
-function selectingTextIn(row: Element | null): boolean {
-  if (!row || typeof window === 'undefined') return false
-  const selection = window.getSelection?.()
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false
-  return row.contains(selection.anchorNode) || row.contains(selection.focusNode)
-}
 
 function onRowActivate(event: MouseEvent, item: T) {
   if (!props.rowClickable || fromNestedControl(event)) return
@@ -904,9 +889,9 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
       користувач прокрутив до колонки, заради якої й виділяв рядки.
     -->
     <Transition
-      enter-active-class="transition duration-150 ease-out"
+      enter-active-class="transition duration-(--duration-base) ease-out"
       enter-from-class="-translate-y-1 opacity-0"
-      leave-active-class="transition duration-100 ease-in"
+      leave-active-class="transition duration-(--duration-fast) ease-in"
       leave-to-class="-translate-y-1 opacity-0"
     >
       <div
@@ -914,7 +899,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
         class="mb-2 flex flex-wrap items-center gap-3 rounded-card border border-accent-solid bg-primary-50 px-3 py-2"
       >
         <p class="text-sm font-medium text-accent" role="status" aria-live="polite">
-          Вибрано {{ selectedCount }}
+          {{ uiText('Вибрано {count}', { count: selectedCount }) }}
         </p>
         <div class="ml-auto flex flex-wrap items-center gap-2">
           <slot name="selection-actions" :selected="props.selected" :items="selectedItems" :clear="clearSelection" />
@@ -923,7 +908,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
             class="rounded-control px-2.5 py-1.5 text-sm text-accent transition-colors hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             @click="clearSelection"
           >
-            Зняти вибір
+            {{ uiText('Зняти вибір') }}
           </button>
         </div>
       </div>
@@ -940,37 +925,12 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
       v-if="mobileCards && (showSettings || mobileSortHeaders.length)"
       class="mb-2 flex items-center gap-2 md:hidden"
     >
-      <div v-if="mobileSortHeaders.length" class="flex min-w-0 flex-1 items-center gap-2">
-        <label :for="mobileSortId" class="shrink-0 text-sm text-muted">Сортувати</label>
-        <select
-          :id="mobileSortId"
-          :value="internalSort?.by ?? ''"
-          class="h-12 min-w-0 flex-1 cursor-pointer rounded-control border border-line bg-input pl-2.5 pr-7 text-[16px] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          @change="onMobileSortBy"
-        >
-          <option value="">Як є</option>
-          <option v-for="header in mobileSortHeaders" :key="header.value" :value="header.value">
-            {{ header.text }}
-          </option>
-        </select>
-        <button
-          type="button"
-          class="flex h-12 w-12 shrink-0 items-center justify-center rounded-control border border-line bg-input text-muted transition-colors hover:text-ink active:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
-          :disabled="!internalSort"
-          :aria-label="internalSort?.dir === 'desc' ? 'За спаданням — змінити на зростання' : 'За зростанням — змінити на спадання'"
-          @click="flipMobileSortDir"
-        >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              :d="internalSort?.dir === 'desc' ? 'M12 5v14m0 0-6-6m6 6 6-6' : 'M12 19V5m0 0-6 6m6-6 6 6'"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
-      </div>
+      <TableMobileSort
+        v-if="mobileSortHeaders.length"
+        :headers="mobileSortHeaders"
+        :sort="internalSort"
+        @update:sort="applySort"
+      />
       <TableColumnSettings
         v-if="showSettings"
         trigger="toolbar"
@@ -982,6 +942,19 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
         @update:headers="onSettingsHeaders"
         @update:density="onSettingsDensity"
         @reset="resetAll"
+      />
+    </div>
+
+    <!-- «Обрати всі» живе в шапці таблиці, а на картках її немає. -->
+    <div
+      v-if="mobileCards && selectable && selectablePageKeys.length"
+      class="mb-2 ml-px flex min-h-12 items-center pl-3 md:hidden"
+    >
+      <UiCheckbox
+        :model-value="headerSelection === 'all'"
+        :indeterminate="headerSelection === 'some'"
+        :label="uiText('Обрати всі рядки на сторінці')"
+        @update:model-value="toggleAll($event)"
       />
     </div>
 
@@ -1010,7 +983,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
         ref="scrollEl"
         class="scrollbar-thin relative overflow-auto rounded-card border border-line bg-card"
         :class="[mobileCards ? 'hidden md:block' : '', fill ? 'min-h-0' : '']"
-        :style="!fill && maxHeight ? { maxHeight } : undefined"
+        :style="scrollStyle"
         @scroll.passive="measure"
       >
         <!--
@@ -1067,8 +1040,8 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
           -->
           <table
             class="col-start-1 row-start-1 w-full border-separate"
+            :aria-label="ariaLabel"
             :aria-busy="loading || undefined"
-            :aria-multiselectable="selectable || undefined"
             :style="{ tableLayout: 'fixed', minWidth: `${tableMinWidth}px`, borderSpacing: '0' }"
           >
             <!--
@@ -1105,7 +1078,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
                     class="w-5"
                     @update:model-value="toggleAll($event)"
                   >
-                    <span class="sr-only">Обрати всі рядки на сторінці</span>
+                    <span class="sr-only">{{ uiText('Обрати всі рядки на сторінці') }}</span>
                   </UiCheckbox>
                 </th>
                 <th
@@ -1114,12 +1087,13 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
                   scope="col"
                   :aria-sort="ariaSort(header)"
                   :title="header.title"
-                  class="group/th relative border-b border-line bg-subtle font-medium text-muted"
+                  class="group/th border-b border-line bg-subtle font-medium text-muted"
                   :class="[
                     densityClass,
                     alignClass(header),
-                    canStickHeader ? 'sticky top-0' : '',
-                    isStickyColumn(header) ? 'sticky z-30' : 'z-20',
+                    canStickHeader || isStickyColumn(header) ? 'sticky' : 'relative',
+                    canStickHeader ? 'top-0' : '',
+                    isStickyColumn(header) ? 'z-30' : 'z-20',
                     isStickyColumn(header) && canScrollLeft ? 'ui-table-sticky-edge' : '',
                     showSettings && index === visibleHeaders.length - 1 ? CORNER_RESERVE[localDensity] : '',
                   ]"
@@ -1130,8 +1104,12 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
                       v-if="header.sortable"
                       type="button"
                       class="group relative inline-flex max-w-full items-center gap-1 rounded-control transition-colors hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-12 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']"
+                      :class="header.align === 'right' ? 'flex-row-reverse' : ''"
                       @click="toggleSort(header)"
                     >
+                      <!-- Стрілка підпису, вирівняного праворуч, — ліворуч від
+                           нього: інакше вона відсуває його від краю, на якому
+                           стоять числа колонки. -->
                       <!-- Зона дотику — 45px заввишки (h-12), але не ширша за
                            підпис: праворуч у комірці живе ручка зміни ширини. -->
                       <span class="truncate">{{ header.text }}</span>
@@ -1170,8 +1148,8 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
                        жест собі як прокрутку. -->
                   <span
                     v-if="isResizable(header)"
-                    class="absolute inset-y-1.5 right-0 w-1 cursor-col-resize touch-none rounded-full bg-line-strong opacity-0 transition-opacity group-hover/th:opacity-100 hover:bg-accent-solid"
-                    :class="resizing?.value === header.value ? 'bg-accent-solid opacity-100' : ''"
+                    class="absolute inset-y-1.5 right-0 w-1 cursor-col-resize touch-none rounded-full transition-opacity"
+                    :class="resizing?.value === header.value ? 'bg-accent-solid' : 'bg-line-strong opacity-0 group-hover/th:opacity-100 hover:bg-accent-solid'"
                     @pointerdown="onResizeStart($event, header)"
                     @pointermove="onResizeMove"
                     @pointerup="onResizeEnd"
@@ -1213,7 +1191,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
               <tr v-else-if="showEmpty">
                 <td :colspan="columnCount" class="p-0">
                   <slot name="empty">
-                    <p class="px-4 py-10 text-center text-sm text-muted">{{ emptyText }}</p>
+                    <p class="px-4 py-10 text-center text-sm text-muted">{{ uiText(emptyText) }}</p>
                   </slot>
                 </td>
               </tr>
@@ -1256,14 +1234,14 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
                   -->
                   <td
                     v-if="selectable"
-                    class="relative bg-inherit"
+                    class="bg-inherit"
                     :class="[
                       densitySelectionClass,
                       ROW_SEPARATOR,
-                      stickyColumn ? 'sticky left-0 z-10' : '',
+                      stickyColumn ? 'sticky left-0 z-10' : 'relative',
                     ]"
                     @click.stop
-                    @keydown.stop
+                    @keydown.stop="pendingShift = false"
                     @pointerdown="pendingShift = $event.shiftKey"
                     @mousedown="onSelectionMousedown"
                   >
@@ -1280,13 +1258,13 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
                     v-for="header in visibleHeaders"
                     :key="header.value"
                     :title="cellTitle(item, header)"
-                    class="relative bg-inherit text-ink"
+                    class="bg-inherit text-ink"
                     :class="[
                       densityClass,
                       ROW_SEPARATOR,
                       alignClass(header),
                       header.align === 'right' ? 'tabular-nums' : '',
-                      isStickyColumn(header) ? 'sticky z-10' : '',
+                      isStickyColumn(header) ? 'sticky z-10' : 'relative',
                       isStickyColumn(header) && canScrollLeft ? 'ui-table-sticky-edge' : '',
                     ]"
                     :style="isStickyColumn(header) ? stickyColumnStyle : undefined"
@@ -1310,11 +1288,13 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
 
         Стоїть ЗОВНІ контейнера прокрутки: усередині він прокручувався б
         разом із рядками, і напис «Оновлення…» їхав би за край видимої
-        області рівно тоді, коли таблиця довша за екран.
+        області рівно тоді, коли таблиця довша за екран. z-10 — щоб лягти й
+        на закріплену колонку (z-10, але раніше в DOM), а шапку (z-20)
+        лишити живою.
       -->
       <div
         v-if="loading && items.length > 0"
-        class="absolute inset-0 items-start justify-center rounded-card bg-card/60 pt-12 backdrop-blur-[1px]"
+        class="absolute inset-0 z-10 items-start justify-center rounded-card bg-card/60 pt-12 backdrop-blur-[1px]"
         :class="mobileCards ? 'hidden md:flex' : 'flex'"
         aria-hidden="true"
       >
@@ -1323,7 +1303,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
             <circle class="opacity-30" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" />
             <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
           </svg>
-          Оновлення…
+          {{ uiText('Оновлення…') }}
         </span>
       </div>
 
@@ -1379,7 +1359,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
 
       <div v-else-if="showEmpty" class="rounded-card border border-line bg-card">
         <slot name="empty">
-          <p class="px-4 py-10 text-center text-sm text-muted">{{ emptyText }}</p>
+          <p class="px-4 py-10 text-center text-sm text-muted">{{ uiText(emptyText) }}</p>
         </slot>
       </div>
 
@@ -1387,9 +1367,11 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
       <div
         v-for="item in sortedItems"
         :key="`m-${String(item[keyRow])}`"
-        class="flex items-start gap-3 rounded-card border border-line bg-card p-3"
+        class="flex items-start gap-3 rounded-card border p-3"
         :class="[
-          selectable && selectedSet.has(item[keyRow] as string | number) ? 'border-accent-solid bg-primary-50' : '',
+          selectable && selectedSet.has(item[keyRow] as string | number)
+            ? 'border-accent-solid bg-primary-50'
+            : 'border-line bg-card',
           rowClass?.(item),
         ]"
       >
@@ -1401,6 +1383,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
         <div
           v-if="selectable"
           class="pt-0.5"
+          @keydown="pendingShift = false"
           @pointerdown="pendingShift = $event.shiftKey"
           @mousedown="onSelectionMousedown"
         >
@@ -1429,7 +1412,9 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
               :key="header.value"
               class="flex justify-between gap-3 text-sm"
             >
-              <dt class="shrink-0 text-muted">{{ header.text }}</dt>
+              <!-- Підпис — щонайбільше половина рядка: довга назва колонки
+                   стискала саме значення до кількох літер. -->
+              <dt class="max-w-1/2 shrink-0 break-words text-muted">{{ header.text }}</dt>
               <!--
                 `break-words` обов'язковий, а не косметика. `min-w-0` дозволяє
                 комірці стиснутись, але НЕ дозволяє розірвати слово: значення
@@ -1468,7 +1453,7 @@ const showEmpty = computed(() => !props.loading && sortedItems.value.length === 
             <circle class="opacity-30" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" />
             <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
           </svg>
-          Оновлення…
+          {{ uiText('Оновлення…') }}
         </span>
       </div>
     </div>

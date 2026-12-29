@@ -1,12 +1,6 @@
 <script lang="ts">
 import { uiText } from '~/composables/useUiText'
-/**
- * Кегль ініціалів — частка діаметра (40% для однієї літери, 36% для пари),
- * а не сходинки text-xs/text-sm.
- * Сходинки впиралися в text-sm (13px) на будь-якому розмірі, а плитка «+N»
- * в UiAvatarGroup рахувала кегль пропорційно: на 64px ініціали 13px стояли
- * поруч із «+3» у 23px. Одна формула на обидва — і стек читається рівно.
- */
+
 /** Кількість кольорів палітри `tone="auto"` (токени `--avatar-N-from/to`). */
 export const AVATAR_PALETTE_SIZE = 8
 
@@ -24,6 +18,13 @@ export function avatarPaletteIndex(seed: string): number {
   return (h >>> 0) % AVATAR_PALETTE_SIZE
 }
 
+/**
+ * Кегль ініціалів — частка діаметра (40% для однієї літери, 36% для пари),
+ * а не сходинки text-xs/text-sm.
+ * Сходинки впиралися в text-sm (13px) на будь-якому розмірі, а плитка «+N»
+ * в UiAvatarGroup рахувала кегль пропорційно: на 64px ініціали 13px стояли
+ * поруч із «+3» у 23px. Одна формула на обидва — і стек читається рівно.
+ */
 export function initialsFontSize(size: number, letters = 2): number {
   // Дві широкі літери («МШ», «ЖД») при 40% діаметра впираються в краї кола:
   // для пари — 36%, для однієї літери лишається 40%.
@@ -78,12 +79,14 @@ const STATUS: Record<NonNullable<typeof props.status>, { dot: string; label: str
 }
 
 const accessibleName = computed(() => {
-  const base = props.name ?? uiText("Аватар")
+  // Порожнє ім'я — теж безіменний: інакше картинка лишалась без назви зовсім.
+  const base = props.name?.trim() || uiText('Аватар')
   return props.status ? `${base}, ${STATUS[props.status].label}` : base
 })
 
-// Крапка масштабується з аватаром: 28% діаметра, не менше 8px.
-const statusSize = computed(() => Math.max(8, Math.round(props.size * 0.28)))
+// Крапка масштабується з аватаром: до 28% діаметра. Нижня межа — 6px, а не 8:
+// на аватарі 24px вісім пікселів із кільцем закривали низ другої літери.
+const statusSize = computed(() => Math.max(6, Math.floor(props.size * 0.28)))
 
 defineSlots<{
   /** Власний вміст замість картинки й ініціалів (іконка, логотип). */
@@ -125,14 +128,17 @@ const initials = computed(() =>
 )
 
 /*
+ * Градієнти в режимі примусових кольорів система прибирає, тож ініціали
+ * там малює звичайний текст у рамці.
+ *
  * Градієнт 600→700, а не 400→600: білі ініціали на 400→600 мали 2.5:1 у
  * верхньому куті й 3.6:1 у центрі — нижче 4.5:1 для тексту 11–13px в
  * обох темах. На 600→700 найсвітліша точка дає 5.2:1.
  */
 const toneClass = computed(() => {
   if (props.tone === 'neutral') return 'border border-neutral-line bg-neutral-bg text-neutral'
-  if (props.tone === 'auto') return 'text-accent-contrast'
-  return 'bg-gradient-to-br from-primary-600 to-primary-700 text-accent-contrast'
+  if (props.tone === 'auto') return 'text-accent-contrast forced-colors:border forced-colors:text-ink'
+  return 'bg-gradient-to-br from-primary-600 to-primary-700 text-accent-contrast forced-colors:border forced-colors:text-ink'
 })
 
 // Колір `auto` — градієнт зі змінних палітри: обраний номер, інакше за
@@ -153,15 +159,21 @@ const initialsStyle = computed(() => ({ fontSize: `${initialsFontSize(props.size
 
 <template>
   <!-- Обрізання — на внутрішньому колі, а не на корені: індикатор статусу
-       виходить за межі кола і не має обрізатись. -->
+       виходить за межі кола і не має обрізатись.
+
+       align-middle: базова лінія кола з літерами — у літер, а з картинкою — на
+       нижньому краї, тож у рядку тексту аватар підстрибував, щойно фото
+       завантажилось. -->
   <span
-    class="relative inline-flex shrink-0 select-none"
+    class="relative inline-flex shrink-0 align-middle select-none"
     :style="{ width: `${size}px`, height: `${size}px` }"
     role="img"
     :aria-label="accessibleName"
   >
+  <!-- --avatar-covered — скільки кола зліва закрив сусід у UiAvatarGroup:
+       ініціали стають посередині видимої частини, а не під ним. -->
   <span
-    class="relative flex h-full w-full items-center justify-center overflow-hidden font-semibold uppercase"
+    class="relative flex h-full w-full items-center justify-center overflow-hidden ps-[var(--avatar-covered,0px)] font-semibold uppercase"
     :class="[toneClass, shapeClass]"
     :style="toneStyle"
   >

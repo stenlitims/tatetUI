@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 interface TocLink {
   id: string
@@ -15,40 +15,68 @@ const props = defineProps<{
 const activeId = ref<string>('')
 
 // Плоский список: у розмітці зміст двоярусний, але підсвічувати треба
-// будь-який заголовок, тож спостерігач має бачити їх усі однаково.
+// будь-який заголовок.
 const flatLinks = computed<TocLink[]>(() =>
   props.links.flatMap((link) => [link, ...(link.children ?? [])]),
 )
 
-let observer: IntersectionObserver | null = null
+let headings: HTMLElement[] = []
+let frame = 0
+
+/*
+ * Активний — останній заголовок, що дійшов до місця, куди його ставить
+ * перехід за посиланням (scroll-margin-top). Вища межа помилялася на
+ * коротких розділах: у неї встигав зайти й наступний заголовок.
+ *
+ * Останні розділи туди не дістають, бо сторінка скінчилася раніше. Тому на
+ * самому дні активний той, на який перейшли посиланням, а без посилання —
+ * останній.
+ */
+function update() {
+  frame = 0
+  const page = document.documentElement
+  const top = (heading: HTMLElement) => heading.getBoundingClientRect().top
+  let active = headings
+    .filter((heading) => top(heading) <= Number.parseFloat(getComputedStyle(heading).scrollMarginTop) + 8)
+    .at(-1)
+  if (page.scrollTop > 0 && page.scrollTop + page.clientHeight >= page.scrollHeight - 2) {
+    const linked = headings.find((heading) => heading.id === linkedId())
+    active = linked && top(linked) > 0 ? linked : headings.at(-1)
+  }
+  activeId.value = active?.id ?? ''
+}
+
+function linkedId() {
+  try {
+    return decodeURIComponent(location.hash.slice(1))
+  } catch {
+    // Обірваний відсоток у вставленій адресі: такого заголовка однаково немає.
+    return ''
+  }
+}
+
+function schedule() {
+  frame ||= requestAnimationFrame(update)
+}
 
 onMounted(() => {
-  const headings = flatLinks.value
+  headings = flatLinks.value
     .map((link) => document.getElementById(link.id))
     .filter((el): el is HTMLElement => !!el)
-
   if (!headings.length) return
-
-  /*
-   * rootMargin зверху від'ємний на висоту шапки, знизу — великий мінус.
-   * Так «активним» вважається заголовок у ВЕРХНІЙ смузі екрана, а не
-   * будь-який видимий: інакше при прокрутці підсвічувалися б одразу три
-   * пункти, а на довгій секції — жоден.
-   */
-  observer = new IntersectionObserver(
-    (entries) => {
-      const visible = entries
-        .filter((entry) => entry.isIntersecting)
-        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
-      if (visible[0]) activeId.value = visible[0].target.id
-    },
-    { rootMargin: '-80px 0px -70% 0px', threshold: 0 },
-  )
-
-  headings.forEach((heading) => observer?.observe(heading))
+  update()
+  window.addEventListener('scroll', schedule, { passive: true })
+  window.addEventListener('resize', schedule)
+  // Перехід за посиланням на дні сторінки не прокручує, тож і події scroll немає.
+  window.addEventListener('hashchange', schedule)
 })
 
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame)
+  window.removeEventListener('scroll', schedule)
+  window.removeEventListener('resize', schedule)
+  window.removeEventListener('hashchange', schedule)
+})
 </script>
 
 <template>

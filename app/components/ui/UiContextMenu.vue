@@ -3,13 +3,13 @@ import { uiText } from '~/composables/useUiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { focusNextAfter } from '~/composables/useFocusTrap'
 import { useLazyTeleport } from '~/composables/useLazyTeleport'
-import { useFloatingLayer } from '~/composables/useOverlayStack'
-import { getOverlayChildZIndex, getVisibleViewport, viewportMaxWidth } from '~/utils/overlayPosition'
+import { swallowClicks, useFloatingLayer } from '~/composables/useOverlayStack'
+import { getOverlayChildZIndex, getVisibleViewport, observePanelSize, viewportMaxWidth } from '~/utils/overlayPosition'
 import { haptic as vibrate } from '~/utils/touch'
 
 const props = withDefaults(
   defineProps<{
-    /** Відкрито. Використовуйте через `v-model`. */
+    /** Відкрито. Через `v-model`; без нього меню тримає стан саме. */
     modelValue?: boolean
     /** Ширина меню, будь-яка CSS-величина. */
     width?: string
@@ -34,7 +34,7 @@ const props = withDefaults(
      */
     targetSelector?: string
   }>(),
-  { modelValue: false, width: '14rem', disabled: false, ariaLabel: 'Контекстне меню', haptic: false, targetSelector: undefined },
+  { modelValue: undefined, width: '14rem', disabled: false, ariaLabel: 'Контекстне меню', haptic: false, targetSelector: undefined },
 )
 
 const emit = defineEmits<{
@@ -51,11 +51,10 @@ defineSlots<{
   default: (props: {
     open: boolean
     targetAttrs: {
-      /** Без `targetSelector`: атрибути меню стоять на самій цілі. */
+      /** Без `targetSelector` і `disabled`: атрибути меню стоять на самій цілі. */
       'aria-haspopup'?: 'menu'
       'aria-expanded'?: boolean
       'aria-controls'?: string
-      'aria-disabled'?: 'true'
       style: Record<string, string>
       onContextmenu: (event: MouseEvent) => void
       onKeydown: (event: KeyboardEvent) => void
@@ -75,8 +74,17 @@ defineSlots<{
 const rootEl = ref<HTMLElement | null>(null)
 const targetEl = shallowRef<HTMLElement | null>(null)
 const menuEl = ref<HTMLElement | null>(null)
+
+const innerOpen = ref(false)
+const isOpen = computed(() => props.modelValue ?? innerOpen.value)
+
+function setOpen(value: boolean) {
+  innerOpen.value = value
+  emit('update:modelValue', value)
+}
+
 // Teleport — з першим відкриттям, без повторного рендеру після монтування.
-const teleportReady = useLazyTeleport(() => props.modelValue)
+const teleportReady = useLazyTeleport(() => isOpen.value, () => setOpen(false))
 const point = shallowRef({ x: 0, y: 0 })
 const position = shallowRef<Record<string, string>>({ top: '0px', left: '0px', zIndex: '1100' })
 const menuId = `${useId()}-context-menu`
@@ -94,18 +102,19 @@ const handlers = {
 // поверх нашого меню. Ключ у kebab-case — так його однаково пише і SSR.
 const calloutStyle = { '-webkit-touch-callout': 'none' }
 
-const targetAttrs = computed(() =>
-  props.targetSelector
-    ? { style: calloutStyle, ...handlers }
-    : {
-        'aria-haspopup': 'menu' as const,
-        'aria-expanded': props.modelValue,
-        'aria-controls': props.modelValue ? menuId : undefined,
-        'aria-disabled': props.disabled ? ('true' as const) : undefined,
-        style: calloutStyle,
-        ...handlers,
-      },
-)
+const targetAttrs = computed(() => {
+  // Вимкнено меню, а не ціль: рядок лишається робочим, тож `aria-disabled` на
+  // ньому обманював би, а системне меню й виноска iOS мають повернутися.
+  if (props.disabled) return { style: {}, ...handlers }
+  if (props.targetSelector) return { style: calloutStyle, ...handlers }
+  return {
+    'aria-haspopup': 'menu' as const,
+    'aria-expanded': isOpen.value,
+    'aria-controls': isOpen.value ? menuId : undefined,
+    style: calloutStyle,
+    ...handlers,
+  }
+})
 
 /**
  * Ціль події: сам елемент з `targetAttrs` або — з `targetSelector` — рядок
@@ -125,14 +134,19 @@ function resolveTarget(event: Event): HTMLElement | null {
  * зареєструвався першим.
  */
 const layer = useFloatingLayer({
-  elements: () => [menuEl.value, targetEl.value],
+  elements: () => [menuEl.value],
   onEscape: () => close(),
-  onPointerDownOutside: () => close(false),
+  onPointerDownOutside: (event) => {
+    // Правий клік по тій самій цілі не закриває меню: слідом іде contextmenu,
+    // який переносить його в нову точку.
+    const onTarget = targetEl.value?.contains(event.target as Node)
+    if (!onTarget || (event.button !== 2 && !event.ctrlKey)) close(false)
+  },
 })
 
 function enabledItems() {
   return menuEl.value
-    ? Array.from(menuEl.value.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"]), button:not([disabled]), a[href]:not([aria-disabled="true"])'))
+    ? Array.from(menuEl.value.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"]):not([disabled]), button:not([disabled]), a[href]:not([aria-disabled="true"])'))
     : []
 }
 
@@ -163,8 +177,8 @@ async function show(x: number, y: number, source?: HTMLElement | null) {
   if (props.disabled) return
   targetEl.value = source ?? targetEl.value ?? rootEl.value
   point.value = { x, y }
-  if (!props.modelValue) {
-    emit('update:modelValue', true)
+  if (!isOpen.value) {
+    setOpen(true)
     emit('open', targetEl.value)
   }
   await nextTick()
@@ -174,28 +188,48 @@ async function show(x: number, y: number, source?: HTMLElement | null) {
   focusItem()
 }
 
-function close(restoreFocus = true) {
-  if (!props.modelValue) return
+/** Чи повертати фокус на ціль; null — меню закрив батько через `v-model`. */
+let restoreFocus: boolean | null = null
+
+function close(restore = true) {
+  if (!isOpen.value) return
+  restoreFocus = restore
   resetTypeahead()
-  emit('update:modelValue', false)
+  setOpen(false)
   emit('close')
-  if (restoreFocus) nextTick(() => targetEl.value?.focus())
+  // Після подій, а не до них: інакше скидання випередило б перерахунок.
+  void nextTick(() => (restoreFocus = null))
+}
+
+/**
+ * Фокус — назад на ціль, але лише з меню, що зникає, або загублений: дія
+ * «Перейменувати» вже поставила його в поле, і повернення на рядок тут же
+ * закривало б це поле.
+ */
+function returnFocus() {
+  if (restoreFocus === false) return
+  const active = document.activeElement
+  const isLost = !active || active === document.body
+  // За id, а не за ref: меню вже згасає, і ref порожній.
+  if (isLost ? restoreFocus : document.getElementById(menuId)?.contains(active)) targetEl.value?.focus()
 }
 
 function onContextMenu(event: MouseEvent) {
+  if (props.disabled) return
   const target = resolveTarget(event)
   if (!target) return
   event.preventDefault()
   // Android сам шле contextmenu на довгому натисканні — власний таймер
   // тоді зайвий, інакше меню відкрилося б двічі. Палець ще на екрані —
   // отже це довге натискання, а не правий клік.
-  if (touchDown && props.haptic && !props.modelValue) vibrate()
+  if (touchDown && props.haptic && !isOpen.value) vibrate()
   cancelLongPress()
   targetEl.value = target
   void show(event.clientX, event.clientY, target)
 }
 
 function onTargetKeydown(event: KeyboardEvent) {
+  if (props.disabled) return
   if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
   const target = resolveTarget(event)
   if (!target) return
@@ -242,7 +276,7 @@ function onTargetPointerdown(event: PointerEvent) {
     timer: window.setTimeout(() => {
       longPress = null
       longPressFired = true
-      if (props.haptic && !props.modelValue) vibrate()
+      if (props.haptic && !isOpen.value) vibrate()
       void show(x, y, target)
     }, LONG_PRESS_MS),
   }
@@ -350,35 +384,64 @@ function onMenuKeydown(event: KeyboardEvent) {
 
 // Поворот екрана й зміна вікна — лише поки меню відкрите: закрите меню в
 // кожному рядку списку не тримає власного слухача.
-watch(() => props.modelValue, async (open) => {
-  if (!open) {
-    layer.deactivate()
-    window.removeEventListener('resize', updatePosition)
-    return
-  }
+async function onOpened() {
   layer.activate()
   window.addEventListener('resize', updatePosition, { passive: true })
   await nextTick()
   updatePosition()
+}
+
+watch(isOpen, (open) => {
+  if (open) return void onOpened()
+  layer.deactivate()
+  window.removeEventListener('resize', updatePosition)
 })
 
+// Рядок заблокували — його меню далі приймало б вибір.
+watch(() => props.disabled, (disabled) => {
+  if (disabled) close()
+})
+
+// `post` — раніше за будь-який nextTick: діалог, відкритий із пункту, саме там
+// запам'ятовує, куди повернути фокус, і має побачити ціль, а не зниклий пункт.
+watch(isOpen, (open) => {
+  if (!open) returnFocus()
+}, { flush: 'post' })
+
+// Меню, відкрите з першого рендеру: watch на початкове значення не спрацьовує,
+// і без шару його не закривали ні Escape, ні клік «повз».
 onMounted(() => {
-  // Меню, відкрите вже під час серверного рендеру.
-  if (props.modelValue) window.addEventListener('resize', updatePosition, { passive: true })
+  if (isOpen.value) void onOpened()
+})
+
+// Пункти, підвантажені у відкрите меню біля краю, інакше йшли б за нього.
+let stopPanelSize: (() => void) | null = null
+watch(menuEl, (el) => {
+  stopPanelSize?.()
+  stopPanelSize = el ? observePanelSize(el, updatePosition) : null
 })
 
 onBeforeUnmount(() => {
   cancelLongPress()
   resetTypeahead()
+  stopPanelSize?.()
   window.removeEventListener('resize', updatePosition)
 })
 
-defineExpose({ show, close })
+defineExpose({
+  /**
+   * Відкриває меню в точці екрана: `show(event.clientX, event.clientY, source)`.
+   * `source` — елемент, до якого меню стосується: він приходить у слот як `target`.
+   */
+  show,
+  /** Закриває меню. `close(false)` не повертає фокус на ціль. */
+  close,
+})
 </script>
 
 <template>
   <div ref="rootEl" class="contents">
-    <slot :open="modelValue" :target-attrs="targetAttrs" />
+    <slot :open="isOpen" :target-attrs="targetAttrs" />
   </div>
 
   <Teleport to="body" :disabled="!teleportReady">
@@ -387,17 +450,19 @@ defineExpose({ show, close })
       enter-from-class="scale-95 opacity-0"
       leave-active-class="transition duration-(--duration-fast) ease-in"
       leave-to-class="scale-95 opacity-0"
+      @before-leave="swallowClicks"
     >
       <div
-        v-if="modelValue"
+        v-if="isOpen"
         :id="menuId"
         ref="menuEl"
         role="menu"
         :aria-label="uiText(ariaLabel)"
         data-ui-context-menu
-        class="scrollbar-thin origin-top-left fixed max-h-[min(30rem,calc(100dvh-1rem))] overflow-y-auto overscroll-contain rounded-control border border-line bg-dropdown p-1 text-ink shadow-overlay outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="scrollbar-thin origin-top-left fixed max-h-[min(30rem,calc(100dvh-1rem))] overflow-y-auto overscroll-contain rounded-card border border-line bg-dropdown p-1 text-ink shadow-overlay outline-none focus-visible:ring-2 focus-visible:ring-ring"
         :style="{ ...position, width }"
         tabindex="-1"
+        @contextmenu.prevent
         @keydown="onMenuKeydown"
       >
         <slot name="content" :close="close" :target="targetEl" />

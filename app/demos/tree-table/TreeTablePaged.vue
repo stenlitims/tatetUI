@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import UiPagination from '~/components/ui/UiPagination.vue'
 import UiTreeTable, { type TreeTableHeader } from '~/components/ui/UiTreeTable.vue'
 
-interface Section extends Record<string, unknown> {
+interface Section {
   id: number
   name: string
   owner: string

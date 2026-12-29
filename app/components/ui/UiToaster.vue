@@ -43,7 +43,7 @@ const TOUCH_TARGET =
 
 // Причини незалежні: вихід курсора не відновлює таймер, якщо всередині
 // лишився фокус. Нові повідомлення теж стають на паузу в watcher нижче.
-type Interaction = 'hover' | 'focus' | 'pointer' | 'touch'
+type Interaction = 'hover' | 'focus' | 'pointer' | 'touch' | 'hidden'
 const interactions = new Set<Interaction>()
 const pointers = new Set<number>()
 const touches = new Set<number>()
@@ -137,6 +137,8 @@ function setInteraction(reason: Interaction, active: boolean) {
   for (const toast of toasts.value) (isPaused ? pause : resume)(toast.id)
 }
 
+// Ще й на pointerover: після «Очистити всі» курсор лишається в області, і
+// Chromium не вважає, що він увійшов знову, — наступний тост зникав під ним.
 function onPointerEnter(event: PointerEvent) {
   // Touch може синтезувати mouseenter без наступного mouseleave.
   if (event.pointerType === 'mouse') setInteraction('hover', true)
@@ -169,11 +171,21 @@ function onInteractionStart(event: PointerEvent) {
 function onTouchStart(event: TouchEvent) {
   for (const touch of Array.from(event.changedTouches)) touches.add(touch.identifier)
   setInteraction('touch', touches.size > 0)
+  // Кінець дотику приходить елементу, на якому той почався, навіть коли його
+  // вже немає в DOM, і до window звідти не спливає: після свайпу, що закрив
+  // тост, уся черга лишалася на паузі назавжди.
+  event.target?.addEventListener('touchend', onTouchEnd as EventListener, { passive: true })
+  event.target?.addEventListener('touchcancel', onTouchEnd as EventListener, { passive: true })
 }
 
 function onTouchEnd(event: TouchEvent) {
   for (const touch of Array.from(event.changedTouches)) touches.delete(touch.identifier)
   setInteraction('touch', touches.size > 0)
+}
+
+/** Сповіщення, показане, поки людина в іншій вкладці, чекає на її повернення. */
+function onVisibilityChange() {
+  setInteraction('hidden', document.hidden)
 }
 
 const SWIPE_THRESHOLD = 48
@@ -396,6 +408,7 @@ watch(
       interactions.clear()
       pointers.clear()
       touches.clear()
+      onVisibilityChange()
     }
   },
 )
@@ -419,6 +432,11 @@ watch(
 onMounted(() => {
   teleportReady.value = true
   document.addEventListener('keydown', onDocumentKeydown)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  onVisibilityChange()
+  // Не @pointerdown.capture: подію, яку вже бачив один обробник Vue, наступний,
+  // повішений у ту саму мілісекунду, пропускає, і картка не почала б свайп.
+  region.value?.addEventListener('pointerdown', onInteractionStart, true)
   // Тости, показані ще до монтування, — оголосити вже в змонтований регіон.
   void nextTick(() => {
     for (const toast of toasts.value) announce(toast)
@@ -432,6 +450,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocumentKeydown)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  region.value?.removeEventListener('pointerdown', onInteractionStart, true)
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerEnd)
   window.removeEventListener('pointercancel', onPointerEnd)
@@ -460,8 +480,8 @@ onBeforeUnmount(() => {
       aria-keyshortcuts="F8"
       @keydown="onRegionKeydown"
       @pointerenter="onPointerEnter"
+      @pointerover="onPointerEnter"
       @pointerleave="onPointerLeave"
-      @pointerdown.capture="onInteractionStart"
       @touchstart.passive="onTouchStart"
       @focusin="onFocusIn"
       @focusout="onFocusOut"

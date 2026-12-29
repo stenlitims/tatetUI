@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { uiText } from '~/composables/useUiText'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { useFocusTrap } from '~/composables/useFocusTrap'
 import { useOverlayLayer } from '~/composables/useOverlayStack'
 import { useReducedMotion } from '~/composables/useReducedMotion'
 import { useScrollLock } from '~/composables/useScrollLock'
 import { persistCollapsed, readStoredCollapsed } from '~/utils/uiSidebar'
+
+// Коренів два — затемнення й панель, — тож class, id і data-* самі на панель не
+// потрапляли: Vue мовчки їх відкидав.
+defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(
   defineProps<{
@@ -71,8 +76,14 @@ const emit = defineEmits<{
 }>()
 
 defineSlots<{
+  /**
+   * Шапка панелі: логотип чи назва продукту. `collapsed` у кожному слоті —
+   * чи панель зараз вузька; на мобільному вона завжди повної ширини.
+   */
   header?: (props: { collapsed: boolean; close: () => void }) => unknown
+  /** Навігація. `close` закриває мобільну панель, наприклад після переходу. */
   default?: (props: { collapsed: boolean; close: () => void }) => unknown
+  /** Низ панелі: профіль, вихід. Без слота місця не займає. */
   footer?: (props: { collapsed: boolean; close: () => void }) => unknown
 }>()
 
@@ -91,9 +102,15 @@ const prefersReducedMotion = useReducedMotion()
  * сайдбару, зрівнювався з ним у z-index, і що опиниться зверху,
  * вирішував порядок вузлів у DOM. Саме цей клас багів useOverlayStack і
  * прибирає.
+ *
+ * Escape — теж зі спільного слухача, незалежно від того, де фокус. Власний
+ * не дивився на `defaultPrevented`: Escape, яким поле всередині панелі
+ * скасовувало правку, закривав і саму панель.
  */
-const layer = useOverlayLayer(props.sidebarId)
+const layer = useOverlayLayer(props.sidebarId, { onEscape: () => close() })
 const isOverlayMode = computed(() => isMobile.value)
+/** Сторінку сховав `<KeepAlive>` — див. watch нижче. */
+const isPageHidden = shallowRef(false)
 let mobileQuery: MediaQueryList | null = null
 
 /*
@@ -118,10 +135,18 @@ const backdropBlurClass = computed(() =>
 const sideClasses = computed(() => props.side === 'left'
   ? 'left-0 border-r md:border-r pl-[env(safe-area-inset-left)]'
   : 'right-0 border-l md:border-l pr-[env(safe-area-inset-right)]')
+// Тінь — лише у відкритої: розмита на 40px, вона виходила за край панелі,
+// зсунутої за екран, і лишала вздовж нього сіру смугу.
 const mobileTransform = computed(() => {
-  if (props.modelValue) return 'translate-x-0'
+  if (props.modelValue) return 'translate-x-0 shadow-overlay'
   return props.side === 'left' ? '-translate-x-full md:translate-x-0' : 'translate-x-full md:translate-x-0'
 })
+/*
+ * Для слотів. Згортання — суто десктопне: на мобільному панель має повну
+ * ширину, і з `collapsed: true` вона відкривалася з самими іконками на
+ * весь ряд, без жодного підпису.
+ */
+const isNarrow = computed(() => props.collapsed && !isMobile.value)
 const panelStyle = computed(() => ({
   '--ui-sidebar-width': props.width,
   '--ui-sidebar-collapsed-width': props.collapsedWidth,
@@ -169,21 +194,17 @@ watch(
   },
 )
 
-function onKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape') return
-  // isTopmost — щоб Escape закривав сайдбар лише тоді, коли поверх нього
-  // не відкрито модалку чи меню.
-  if (!props.modelValue || !layer.isTopmost.value) return
-  event.stopPropagation()
-  close()
-}
-
 function syncMobile(event?: MediaQueryListEvent) {
   isMobile.value = event?.matches ?? mobileQuery?.matches ?? false
 }
 
-watch([() => props.modelValue, isMobile], async ([open, mobile]) => {
-  if (open && mobile) {
+/*
+ * Замок прокрутки, пастка фокуса й шар — глобальні: з відкритою панеллю на
+ * сторінці, яку сховав `<KeepAlive>`, вони діставалися наступній — та не
+ * горталась, а Escape закривав невидиме.
+ */
+watch(() => props.modelValue && isMobile.value && !isPageHidden.value, async (engaged) => {
+  if (engaged) {
     layer.activate()
     scrollLock.lock()
     await nextTick()
@@ -222,15 +243,19 @@ onMounted(() => {
       }))
     }
   }
+})
 
-  // Escape на document, а не на панелі: фокус під час drag чи після кліку
-  // по фону лишається в контенті, і «закрити з клавіатури» мало б працювати
-  // незалежно від того, де саме фокус (той самий патерн, що в UiModal).
-  document.addEventListener('keydown', onKeydown)
+onDeactivated(() => {
+  isPageHidden.value = true
+  // Перейшли за посиланням із меню — повернувшись, відкритого вже не чекають.
+  if (isMobile.value) close()
+})
+
+onActivated(() => {
+  isPageHidden.value = false
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKeydown)
   mobileQuery?.removeEventListener('change', syncMobile)
   focusTrap.deactivate()
   scrollLock.unlock()
@@ -238,7 +263,12 @@ onBeforeUnmount(() => {
   layer.settle()
 })
 
-defineExpose({ close, toggleCollapsed })
+defineExpose({
+  /** Закриває висувну панель на телефоні. */
+  close,
+  /** Згортає панель до іконок або розгортає назад. */
+  toggleCollapsed,
+})
 </script>
 
 <template>
@@ -263,8 +293,9 @@ defineExpose({ close, toggleCollapsed })
   </Transition>
 
   <aside
+    v-bind="$attrs"
     ref="panelEl"
-    :aria-label="ariaLabel"
+    :aria-label="uiText(ariaLabel)"
     :aria-modal="isMobile && modelValue ? 'true' : undefined"
     :aria-hidden="isMobile && !modelValue ? 'true' : undefined"
     :role="isMobile && modelValue ? 'dialog' : undefined"
@@ -272,24 +303,24 @@ defineExpose({ close, toggleCollapsed })
     :data-ui-overlay="isMobile && modelValue ? '' : undefined"
     tabindex="-1"
     :style="[panelStyle, isOverlayMode ? { zIndex: layer.zIndex.value } : {}]"
-    class="fixed inset-y-0 flex h-[100dvh] w-[var(--ui-sidebar-width)] flex-col border-line bg-card pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-ink shadow-overlay md:sticky md:top-0 md:z-auto md:h-screen md:shadow-none"
+    class="fixed inset-y-0 flex h-[100dvh] w-[var(--ui-sidebar-width)] flex-col border-line bg-card pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-ink md:sticky md:top-0 md:z-auto md:h-screen md:shadow-none"
     :class="[
       sideClasses,
       mobileTransform,
       { 'md:w-[var(--ui-sidebar-collapsed-width)]': collapsed },
-      restoring ? '' : 'transition-[width,transform] duration-(--duration-slow) ease-emphasized',
+      restoring ? '' : 'transition-[width,translate,box-shadow] duration-(--duration-slow) ease-emphasized',
     ]"
   >
     <div class="flex min-h-14 items-center gap-2 border-b border-line px-3">
       <div class="min-w-0 flex-1">
-        <slot name="header" :collapsed="collapsed" :close="close" />
+        <slot name="header" :collapsed="isNarrow" :close="close" />
       </div>
       <button
         v-if="collapsible"
         type="button"
         class="relative hidden size-9 shrink-0 items-center justify-center rounded-control text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
         :class="touchTargetClass"
-        :aria-label="collapsed ? 'Розгорнути бічну панель' : 'Згорнути бічну панель'"
+        :aria-label="uiText(collapsed ? 'Розгорнути бічну панель' : 'Згорнути бічну панель')"
         :aria-expanded="!collapsed"
         @click="toggleCollapsed"
       >
@@ -311,7 +342,7 @@ defineExpose({ close, toggleCollapsed })
         type="button"
         class="relative inline-flex size-9 shrink-0 items-center justify-center rounded-control text-muted transition-colors hover:bg-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
         :class="touchTargetClass"
-        aria-label="Закрити бічну панель"
+        :aria-label="uiText('Закрити бічну панель')"
         @click="close"
       >
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -327,11 +358,11 @@ defineExpose({ close, toggleCollapsed })
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-      <slot :collapsed="collapsed" :close="close" />
+      <slot :collapsed="isNarrow" :close="close" />
     </div>
 
     <div v-if="$slots.footer" class="border-t border-line p-3">
-      <slot name="footer" :collapsed="collapsed" :close="close" />
+      <slot name="footer" :collapsed="isNarrow" :close="close" />
     </div>
   </aside>
 </template>

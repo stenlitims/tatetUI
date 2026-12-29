@@ -42,6 +42,7 @@ const emit = defineEmits<{
 }>()
 
 defineSlots<{
+  /** Вміст варіанта замість підпису й опису. Кружечок лишається на місці. */
   option?: (props: { option: RadioOption; selected: boolean }) => unknown
 }>()
 
@@ -60,6 +61,16 @@ const inputs = shallowRef<(HTMLInputElement | null)[]>([])
  */
 const groupName = computed(() => props.name || `${generatedId}-radio`)
 
+/*
+ * Обраний, але вимкнений варіант лишається без name — поза нативною групою.
+ * Safari веде Tab до позначеного радіо групи, а вимкнене фокуса не приймає,
+ * тож Tab перестрибував усю групу. `required` тоді теж знято: значення є,
+ * хоч група про нього й не знає.
+ */
+const lockedChoice = computed(() =>
+  props.options.some((option) => option.disabled && option.value === props.modelValue),
+)
+
 onBeforeUpdate(() => {
   inputs.value = []
 })
@@ -77,9 +88,24 @@ function select(option: RadioOption) {
   if (props.disabled || option.disabled || option.value === props.modelValue) return
   emit('update:modelValue', option.value)
   emit('change', option.value)
+  void nextTick(syncChecked)
+}
+
+/*
+ * Клік уже переставив позначку в самому DOM. Якщо батько відмовив, Vue різниці
+ * не бачить і DOM не чіпає: позначеним лишався не той варіант, що в моделі, а
+ * повторний клік по ньому не давав події.
+ */
+function syncChecked() {
+  props.options.forEach((option, index) => {
+    const input = inputs.value[index]
+    if (input) input.checked = option.value === props.modelValue
+  })
 }
 
 function onKeydown(event: KeyboardEvent, index: number) {
+  // Alt+← чи Cmd+← — це «Назад» браузера: вибір вони міняти не мають.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   if (!['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
   if (!enabled.value.length) return
   event.preventDefault()
@@ -94,28 +120,40 @@ function onKeydown(event: KeyboardEvent, index: number) {
   select(target.option)
   void nextTick(() => inputs.value[target.index]?.focus())
 }
+
+defineExpose({
+  /** Ставить фокус на обраний варіант, а якщо його немає — на перший доступний. */
+  focus: () => inputs.value[tabStop.value]?.focus(),
+})
 </script>
 
 <template>
-  <fieldset :id="groupId" :disabled="disabled" class="min-w-0" :aria-describedby="describedBy">
+  <!-- role="radiogroup" — на самому fieldset. Поки він стояв на вкладеному
+       <div>, скрінрідер оголошував дві групи поспіль з однією назвою, а
+       aria-label споживача діставав лише зовнішню. -->
+  <fieldset
+    :id="groupId"
+    role="radiogroup"
+    :disabled="disabled"
+    class="min-w-0"
+    :aria-labelledby="label ? labelId : undefined"
+    :aria-describedby="describedBy"
+    :aria-invalid="!!error || undefined"
+    :aria-required="required || undefined"
+    :aria-orientation="orientation"
+  >
     <legend v-if="label" :id="labelId" :class="labelClass">
       {{ label }}<span v-if="required" class="text-danger" aria-hidden="true"> *</span>
     </legend>
-    <div
-      role="radiogroup"
-      :aria-labelledby="label ? labelId : undefined"
-      :aria-invalid="!!error || undefined"
-      :aria-orientation="orientation"
-      :class="orientation === 'horizontal' ? 'flex flex-wrap gap-2' : 'space-y-2'"
-    >
+    <div :class="orientation === 'horizontal' ? 'flex flex-wrap gap-2' : 'space-y-2'">
       <label
         v-for="(option, index) in options"
         :key="option.value"
-        class="relative flex min-h-12 items-start gap-2.5 rounded-control border bg-card px-3 py-2.5 transition-[border-color,background-color,box-shadow] md:min-h-11"
+        class="relative flex min-h-12 items-start gap-2.5 rounded-control border px-3 py-2.5 transition-[border-color,background-color,box-shadow] md:min-h-11"
         :class="[
           option.value === modelValue
             ? 'border-accent-solid bg-primary-50 ring-[3px] ring-ring/10'
-            : 'border-line hover:border-line-strong hover:bg-hover',
+            : 'border-line bg-card hover:border-line-strong hover:bg-hover',
           disabled || option.disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
           orientation === 'horizontal' ? 'min-w-36 flex-1' : 'w-full',
         ]"
@@ -126,13 +164,13 @@ function onKeydown(event: KeyboardEvent, index: number) {
         <input
           :ref="(el) => (inputs[index] = el as HTMLInputElement)"
           type="radio"
-          :name="groupName"
+          :name="lockedChoice && option.value === modelValue ? undefined : groupName"
           :value="option.value"
           :checked="option.value === modelValue"
           :disabled="disabled || option.disabled"
-          :required="required"
+          :required="required && !lockedChoice"
           :tabindex="disabled ? -1 : index === tabStop ? 0 : -1"
-          class="peer mt-0.5 h-4 w-4 shrink-0 appearance-none rounded-full border border-line bg-input transition-[border-color,border-width,box-shadow] not-disabled:hover:border-line-strong checked:border-[5px] checked:border-accent-solid checked:not-disabled:hover:border-accent-solid focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset"
+          class="peer mt-0.5 h-4 w-4 shrink-0 appearance-none rounded-full border border-line-control bg-input transition-[border-color,border-width,box-shadow] not-disabled:hover:border-accent checked:border-[5px] checked:border-accent-solid checked:not-disabled:hover:border-accent-solid focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-ring-offset"
           @change="select(option)"
           @keydown="onKeydown($event, index)"
         />

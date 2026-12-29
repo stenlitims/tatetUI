@@ -2,8 +2,11 @@
 import { uiText } from '~/composables/useUiText'
 import {
   computed,
+  getCurrentInstance,
   nextTick,
+  onActivated,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   ref,
   useAttrs,
@@ -12,7 +15,7 @@ import {
   watch,
 } from 'vue'
 import { useLazyTeleport } from '~/composables/useLazyTeleport'
-import { useOverlayLayer } from '~/composables/useOverlayStack'
+import { swallowClicks, useOverlayLayer } from '~/composables/useOverlayStack'
 import { useScrollLock } from '~/composables/useScrollLock'
 import { useFocusTrap } from '~/composables/useFocusTrap'
 import { readDurationToken, useReducedMotion } from '~/composables/useReducedMotion'
@@ -33,7 +36,11 @@ const props = withDefaults(
     size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'full' | 'auto'
     /** Показувати хрестик і дозволяти закриття через Escape. */
     closable?: boolean
-    /** Додаткові класи панелі. Якщо задано, замінює стандартний фон. */
+    /**
+     * Додаткові класи панелі. Вбудований клас, зокрема тло, перевизначає знак
+     * оклику: `bg-main!`, `md:w-[600px]!`. Без нього перемагає не останній у
+     * списку, а той, що нижче в згенерованому CSS.
+     */
     panelClass?: string
     /** Прибрати внутрішні відступи вмісту. */
     noPadding?: boolean
@@ -91,6 +98,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   close: []
+  closed: []
 }>()
 
 defineSlots<{
@@ -124,7 +132,7 @@ const hasCustomHeader = computed(() => !!slots.header)
 const hasHeader = computed(() => hasCustomHeader.value || !!props.title || props.closable)
 const hasAccessibleHeader = computed(() => hasCustomHeader.value || !!props.title)
 // Teleport — з першим відкриттям, без повторного рендеру після монтування.
-const teleportReady = useLazyTeleport(() => props.modelValue)
+const teleportReady = useLazyTeleport(() => props.modelValue, () => emit('update:modelValue', false))
 
 /*
  * Шапка — як header bar у GNOME, розмітка однакова з UiModal: назва по
@@ -223,11 +231,17 @@ const VERTICAL_SIZES: Record<NonNullable<typeof props.size>, string> = {
   xl: 'h-[90dvh]',
   '2xl': 'h-[95dvh]',
   full: 'h-[100dvh]',
-  auto: 'h-auto max-h-[85dvh]',
+  auto: 'h-auto',
 }
 
 const sizeClass = computed(() =>
   isHorizontal.value ? HORIZONTAL_SIZES[props.size] : VERTICAL_SIZES[props.size],
+)
+
+// Одна межа висоти, а не дві поруч: 100dvh перемагала 85dvh, і довгий sheet
+// `auto` закривав увесь екран разом зі смужкою фону, по якій його закривають.
+const maxHeightClass = computed(() =>
+  !isHorizontal.value && props.size === 'auto' ? 'max-h-[85dvh]' : 'max-h-[100dvh]',
 )
 
 /*
@@ -260,15 +274,34 @@ const transitionDuration = computed(() =>
     : { enter: readDurationToken('--duration-slow', 260), leave: readDurationToken('--duration-base', 180) },
 )
 
+/*
+ * `close` — панель справді закривається, а не «просили закрити». Батько,
+ * що слухає `update:modelValue`, може відмовити («Відкинути зміни?»), і форма,
+ * яку очищали в `close`, губилася у вікні, що нікуди не ділося. Відповідь
+ * буває й не одразу (`await confirm()`), тож прохання чекає, поки панель справді
+ * закриється. Хто слухає лише `close`, відмовити не може — йому подія йде одразу.
+ */
+const instance = getCurrentInstance()
+let closeRequested = false
+
 function closeDrawer() {
+  const listeners = instance?.vnode.props
+  closeRequested = !!(listeners?.['onUpdate:modelValue'] ?? listeners?.['onUpdate:model-value'])
   emit('update:modelValue', false)
+  if (!closeRequested) emit('close')
+}
+
+/** Батько погодився: зняв `modelValue` або прибрав компонент через `v-if`. */
+function confirmClose() {
+  if (!closeRequested) return
+  closeRequested = false
   emit('close')
 }
 
 type CloseReason = 'button' | 'escape' | 'backdrop' | 'swipe'
 
 function requestClose(reason: CloseReason) {
-  if (!props.closable) return
+  if (!props.modelValue || !props.closable) return
   if (reason !== 'button' && reason !== 'swipe' && props.persistent) return
   if (reason === 'backdrop' && !props.closeOnBackdrop) return
   closeDrawer()
@@ -389,12 +422,15 @@ function onDragEnd(event: PointerEvent) {
   const panelHeight = panelEl.value?.offsetHeight ?? 0
 
   // Закриваємо або за пройденою чвертю висоти, або за різким флінгом:
-  // короткий швидкий рух — теж однозначний намір закрити.
-  finishSwipe(props.closable && (distance > panelHeight * 0.25 || velocity > 0.5), panelHeight)
+  // короткий швидкий рух — теж однозначний намір закрити. pointercancel — ні:
+  // жест забрала система (дзвінок, згортання), людина його не завершувала.
+  const commit = event.type === 'pointerup' && (distance > panelHeight * 0.25 || velocity > 0.5)
+  finishSwipe(props.closable && commit, panelHeight)
 }
 
 function onDragStart(event: PointerEvent) {
-  if (!showDragHandle.value) return
+  // Другий палець жесту не перехоплює: панель стрибала б на його місце.
+  if (!showDragHandle.value || activePointerId !== null) return
   if (event.button !== 0 && event.pointerType === 'mouse') return
 
   activePointerId = event.pointerId
@@ -408,8 +444,14 @@ function onDragStart(event: PointerEvent) {
   window.addEventListener('pointercancel', onDragEnd)
 }
 
+/**
+ * Шапка теж тягне, але не з її кнопок і полів, як в UiModal: виділення тексту
+ * в пошуку тягнуло панель, а натиск на хрестик лишав їй інлайн-transform, і
+ * вона зникала на місці, а не від'їжджала.
+ */
 function onHeaderPointerDown(event: PointerEvent) {
-  if (!showDragHandle.value) return
+  const target = event.target as Element | null
+  if (target?.closest('button, a, input, textarea, select, [contenteditable="true"]')) return
   onDragStart(event)
 }
 
@@ -456,7 +498,11 @@ watch(
 /*  Життєвий цикл                                                   */
 /* ---------------------------------------------------------------- */
 
+/** Сторінку сховав `<KeepAlive>`: блокувати прокрутку іншої сторінки не можна. */
+let isPageHidden = false
+
 async function handleOpen() {
+  if (isPageHidden) return
   layer.activate()
   scrollLock.lock()
   await nextTick()
@@ -473,17 +519,30 @@ function onAfterLeave() {
   layer.settle()
   dragOffset.value = 0
   isSettling.value = false
+  // Відкрили знову посеред анімації виходу: панель на екрані, а не закрита.
+  if (!props.modelValue) emit('closed')
 }
 
 watch(
   () => props.modelValue,
   (open) => {
-    if (open) void handleOpen()
-    else handleClose()
+    if (open) return void handleOpen()
+    handleClose()
+    confirmClose()
   },
 )
 
 onMounted(() => {
+  if (props.modelValue) void handleOpen()
+})
+
+onDeactivated(() => {
+  isPageHidden = true
+  handleClose()
+})
+
+onActivated(() => {
+  isPageHidden = false
   if (props.modelValue) void handleOpen()
 })
 
@@ -494,12 +553,13 @@ onBeforeUnmount(() => {
   unbindSideSwipe?.()
   if (settleTimer) clearTimeout(settleTimer)
   handleClose()
+  confirmClose()
 })
 </script>
 
 <template>
   <Teleport to="body" :disabled="!teleportReady">
-    <Transition name="ui-drawer" :duration="transitionDuration" @after-leave="onAfterLeave">
+    <Transition name="ui-drawer" :duration="transitionDuration" @before-leave="swallowClicks" @after-leave="onAfterLeave">
       <div
         v-if="modelValue"
         data-ui-overlay
@@ -518,9 +578,10 @@ onBeforeUnmount(() => {
 
         <div
           ref="panelEl"
-          class="ui-drawer-panel relative flex max-h-[100dvh] flex-col overflow-hidden border-line bg-card shadow-overlay outline-none"
+          class="ui-drawer-panel relative flex flex-col overflow-hidden border-line bg-card shadow-overlay outline-none"
           :class="[
             sizeClass,
+            maxHeightClass,
             isHorizontal ? 'h-full' : 'w-full',
             ROUNDING[position],
             SAFE_AREA[position],
@@ -567,7 +628,7 @@ onBeforeUnmount(() => {
               :class="centeredTitle ? 'justify-center' : 'flex-1'"
             >
               <slot name="header">
-                <h3 class="m-0 truncate text-base font-semibold text-ink">
+                <h3 class="m-0 text-center text-base font-semibold text-pretty wrap-anywhere text-ink">
                   {{ title }}
                 </h3>
               </slot>

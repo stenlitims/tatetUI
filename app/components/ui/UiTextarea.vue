@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useAttrs, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, useId, watch } from 'vue'
 import {
   errorTextClass,
   fieldTextSizes,
@@ -112,11 +112,11 @@ const classes = computed(() => [
   'w-full rounded-control border bg-input text-ink placeholder:text-muted',
   // Той самий контракт фокуса, що в fieldBase (uiFieldStyles): акцентна
   // межа + м'яке кільце. Не через fieldClass, бо висота тут мінімальна.
-  'transition-[border-color,box-shadow] focus:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30',
+  'transition-[border-color,box-shadow] focus:outline-none focus-visible:ring-[3px]',
   sizeClasses[props.size],
   hasError.value
-    ? 'border-danger focus-visible:ring-danger/30 focus-visible:border-danger'
-    : 'border-line not-disabled:hover:border-line-strong focus-visible:border-accent-solid focus-visible:hover:border-accent-solid',
+    ? 'border-danger focus-visible:ring-danger/30'
+    : 'border-line not-disabled:hover:border-line-strong focus-visible:ring-ring/30 focus-visible:border-accent-solid focus-visible:hover:border-accent-solid',
   props.disabled ? 'cursor-not-allowed opacity-50' : '',
   props.autoresize ? 'resize-none overflow-y-auto scrollbar-thin' : 'resize-y',
   props.inputClass ?? '',
@@ -137,7 +137,9 @@ function resize() {
   const padding = cssNumber(styles.paddingTop) + cssNumber(styles.paddingBottom)
   const border = cssNumber(styles.borderTopWidth) + cssNumber(styles.borderBottomWidth)
   const max = lineHeight * Math.max(1, props.maxRows) + padding + border
-  node.style.height = `${Math.min(node.scrollHeight, max)}px`
+  // scrollHeight не містить рамки, а висота поля — містить: без неї останній
+  // рядок лишався підрізаним на 2px.
+  node.style.height = `${Math.min(node.scrollHeight + border, max)}px`
 }
 
 watch(
@@ -145,7 +147,34 @@ watch(
   () => void nextTick(resize),
 )
 
-onMounted(resize)
+/*
+ * Кількість рядків міняє й ширина, а подій вводу при цьому немає: у закритій
+ * вкладці поле міряло себе порожнім, а у звуженій колонці ховало половину
+ * тексту. Стежимо лише за шириною — висоту міняємо ми самі. Кадр між подією
+ * й перерахунком: зміна розміру просто в ResizeObserver дає помилку
+ * «ResizeObserver loop».
+ */
+let observer: ResizeObserver | undefined
+let frame = 0
+
+onMounted(() => {
+  resize()
+  const node = el.value
+  if (!node || typeof ResizeObserver === 'undefined') return
+  let width = node.offsetWidth
+  observer = new ResizeObserver(() => {
+    if (node.offsetWidth === width) return
+    width = node.offsetWidth
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(resize)
+  })
+  observer.observe(node)
+})
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  if (frame) cancelAnimationFrame(frame)
+})
 
 function onInput(event: Event) {
   emit('update:modelValue', (event.target as HTMLTextAreaElement).value)

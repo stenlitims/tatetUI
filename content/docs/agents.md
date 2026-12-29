@@ -76,8 +76,8 @@ JSON окремого компонента додатково містить:
 ```
 
 Шляхи в прикладі припускають, що CSS-файли лежать разом у `app/assets/css/`.
-`components.css` містить базові стилі, утиліти прокрутки й підтримку
-`prefers-reduced-motion`. Не додавайте `tailwindcss` вдруге, якщо він уже імпортований.
+`components.css` містить базові стилі, утиліти прокрутки, підтримку
+`prefers-reduced-motion` і режиму `forced-colors`. Не додавайте `tailwindcss` вдруге, якщо він уже імпортований.
 Tailwind має сканувати скопійовані `.vue` та `.ts` файли; для файлів поза
 стандартним деревом джерел додайте `@source` у свій CSS entry point.
 
@@ -93,7 +93,8 @@ Tailwind має сканувати скопійовані `.vue` та `.ts` фа
 
 Один раз додайте `viewport-fit=cover` до meta viewport. Тема перемикається
 класом `.dark` на `<html>`. Для перекладів підключіть
-`setUiTextTranslator()` з `useUiText.ts`; деталі в [інструкції перенесення](/docs/copy-guide).
+`setUiTextTranslator()` з `useUiText.ts`, а для чисел, дат і множини —
+`setUiLocale()` з того самого файлу; деталі в [інструкції перенесення](/docs/copy-guide).
 
 ## Vue / Vite, Nuxt 3 та Tailwind 3
 

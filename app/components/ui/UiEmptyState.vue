@@ -43,10 +43,13 @@ const iconClasses = computed(() => iconTones[props.tone])
     >
       <slot name="icon" />
     </div>
-    <p class="font-medium text-ink" :class="compact ? 'text-sm' : 'text-base'">
+    <!-- wrap-anywhere: рядки стоять по центру колонки, тобто не вужчі за
+         своє найдовше слово, і запит без пробілів у «Нічого не знайдено за …»
+         розпирав панель. -->
+    <p class="font-medium wrap-anywhere text-ink" :class="compact ? 'text-sm' : 'text-base'">
       {{ title }}
     </p>
-    <p v-if="description" class="max-w-sm text-xs leading-relaxed text-muted">
+    <p v-if="description" class="max-w-sm text-xs leading-relaxed wrap-anywhere text-muted">
       {{ description }}
     </p>
     <div v-if="$slots.default" class="mt-1">

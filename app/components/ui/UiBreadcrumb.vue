@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '~/composables/useUiText'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 /*
  * Компонент, а НЕ глобальний тег <NuxtLink>. Поза Nuxt глобального
@@ -86,41 +87,48 @@ function onNavFocusin(event: FocusEvent) {
     (2px) крайнього посилання, яке рамка смуги інакше зрізала збоку, а
     scroll-px-1 — той самий відступ, коли фокус докручує посилання
     (onNavFocusin). Від'ємний margin повертає розкладку як була.
+
+    Стоїть він на смузі, а не на корені компонента: на корені він перебивав
+    `space-y-*` батька, і наступний блок торкався крихт упритул. flow-root
+    тримає його всередині — назовні компонент рівно один рядок заввишки.
   -->
-  <nav
-    ref="navEl"
-    :aria-label="ariaLabel"
-    class="scrollbar-none -mx-1 -my-3.5 overflow-x-auto whitespace-nowrap px-1 py-3.5 scroll-px-1"
-    @focusin="onNavFocusin"
-  >
-    <ol class="flex min-w-max items-center gap-1.5 text-sm">
-      <template v-for="(item, index) in items" :key="index">
-        <li v-if="index > 0" class="flex text-muted" aria-hidden="true">
-          <slot name="separator">
-            <svg class="h-3.5 w-3.5 opacity-70" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </slot>
-        </li>
-        <li class="min-w-0">
-          <slot name="item" :item="item" :is-last="index === items.length - 1" :index="index">
-            <NuxtLink
-              v-if="item.to && index !== items.length - 1"
-              :to="item.to"
-              class="relative rounded-control text-muted transition-colors hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:h-12 pointer-coarse:after:w-[max(100%,3rem)] pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']"
-            >
-              {{ item.label }}
-            </NuxtLink>
-            <span
-              v-else
-              class="font-medium text-ink"
-              :aria-current="index === items.length - 1 ? 'page' : undefined"
-            >
-              {{ item.label }}
-            </span>
-          </slot>
-        </li>
-      </template>
-    </ol>
-  </nav>
+  <div class="flow-root min-w-0">
+    <nav
+      ref="navEl"
+      :aria-label="uiText(ariaLabel)"
+      class="scrollbar-none -mx-1 -my-3.5 overflow-x-auto whitespace-nowrap px-1 py-3.5 scroll-px-1"
+      @focusin="onNavFocusin"
+    >
+      <ol class="flex min-w-max items-center gap-1.5 text-sm">
+        <template v-for="(item, index) in items" :key="index">
+          <li v-if="index > 0" class="flex text-muted" aria-hidden="true">
+            <slot name="separator">
+              <svg class="h-3.5 w-3.5 opacity-70" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </slot>
+          </li>
+          <li class="min-w-0">
+            <slot name="item" :item="item" :is-last="index === items.length - 1" :index="index">
+              <NuxtLink
+                v-if="item.to && index !== items.length - 1"
+                :to="item.to"
+                class="relative rounded-control text-muted transition-colors hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:h-12 pointer-coarse:after:w-[max(100%,3rem)] pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']"
+              >
+                {{ item.label }}
+              </NuxtLink>
+              <!-- Пункт без маршруту посеред ланцюжка — не поточна сторінка, тож і не виділяється. -->
+              <span
+                v-else
+                :class="index === items.length - 1 ? 'font-medium text-ink' : 'text-muted'"
+                :aria-current="index === items.length - 1 ? 'page' : undefined"
+              >
+                {{ item.label }}
+              </span>
+            </slot>
+          </li>
+        </template>
+      </ol>
+    </nav>
+  </div>
 </template>

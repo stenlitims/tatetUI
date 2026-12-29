@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { docsNav } from '~/config/docsNav'
 
 const route = useRoute()
 
+const navEl = ref<HTMLElement | null>(null)
+
 /*
- * Активний пункт має бути видно одразу. У сайдбарі ~60 посилань, і після
+ * Активний пункт має бути видно одразу. У сайдбарі ~80 посилань, і після
  * переходу на сторінку з кінця списку (Kbd, Prose) активний пункт лишався
  * за нижнім краєм — треба було прокручувати меню, щоб зрозуміти, де ти.
+ *
+ * Шукаємо у ВЛАСНОМУ меню: на сторінці їх два, і document.querySelector
+ * знаходив приховане бічне, а шухляда на телефоні відкривалася згори.
  */
-onMounted(() => {
-  const active = document.querySelector<HTMLElement>('[data-docs-nav] [aria-current="page"]')
-  active?.scrollIntoView({ block: 'nearest' })
-})
+function revealActive() {
+  navEl.value?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
+}
+
+onMounted(revealActive)
+// Перехід із пошуку чи кнопки «Наступне» меню не перемонтовує.
+watch(() => route.path, revealActive, { flush: 'post' })
 
 const emit = defineEmits<{
   /** Клік по посиланню. Мобільна навігація на цьому закривається. */
@@ -25,7 +33,7 @@ function isActive(to: string) {
 </script>
 
 <template>
-  <nav aria-label="Розділи документації" class="text-sm" data-docs-nav>
+  <nav ref="navEl" aria-label="Розділи документації" class="text-base lg:text-sm" data-docs-nav>
     <div v-for="group in docsNav" :key="group.title" class="mb-6">
       <p class="mb-2 px-3 text-xs font-semibold tracking-wide text-muted uppercase">
         {{ group.title }}
@@ -34,7 +42,7 @@ function isActive(to: string) {
         <li v-for="item in group.items" :key="item.to">
           <NuxtLink
             :to="item.to"
-            class="flex items-center justify-between gap-2 rounded-control px-3 py-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="flex scroll-my-16 items-center justify-between gap-2 rounded-control px-3 py-3 transition-colors lg:py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             :class="
               isActive(item.to)
                 ? 'bg-primary-50 font-medium text-accent'

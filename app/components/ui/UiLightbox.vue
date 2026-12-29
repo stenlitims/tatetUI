@@ -1,9 +1,23 @@
 <script setup lang="ts">
 import { uiText } from '~/composables/useUiText'
-import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, reactive, ref, shallowRef, useId, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onBeforeUpdate,
+  onDeactivated,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+} from 'vue'
 import UiSpinner from './UiSpinner.vue'
 import { useFocusTrap } from '~/composables/useFocusTrap'
 import { useFullscreen } from '~/composables/useFullscreen'
+import { useLazyTeleport } from '~/composables/useLazyTeleport'
 import { useOverlayLayer } from '~/composables/useOverlayStack'
 import { readDurationToken, useReducedMotion } from '~/composables/useReducedMotion'
 import { useScrollLock } from '~/composables/useScrollLock'
@@ -355,8 +369,12 @@ function sameSources(a: LightboxItem[], b: LightboxItem[]): boolean {
 watch(
   [() => props.images, () => props.index],
   ([list, value], [previousList, previousValue]) => {
+    // Новий масив із тим самим номером — батько просто перемалювався. Без
+    // v-model:index він і далі тримає початковий номер, і галерея стрибала б
+    // назад на фото, з якого її відкрили.
+    if (props.modelValue && trackEl.value && value === previousValue) return
     const target = lightboxIndex(value, list.length)
-    if (props.modelValue && trackEl.value && value !== previousValue && list !== previousList) {
+    if (props.modelValue && trackEl.value && list !== previousList) {
       const shown = previousList[current.value]
       if (shown && target !== current.value && list[target]?.src === shown.src && !sameSources(list, previousList)) {
         instantStrip = true
@@ -743,6 +761,7 @@ let swallowClick = false
 let lastPointerType = 'mouse'
 let lastTap: PointerSample | null = null
 let tapTimer: ReturnType<typeof setTimeout> | undefined
+let refusalTimer: ReturnType<typeof setTimeout> | undefined
 const grabbing = shallowRef(false)
 const closeDragging = shallowRef(false)
 
@@ -762,6 +781,17 @@ function gestureAllowed(event: PointerEvent): boolean {
     if (event.clientY > rect.bottom - 56) return false
   }
   return true
+}
+
+/*
+ * Довгий власний слайд прокручує сам браузер: за мить він забере дотик собі
+ * (pointercancel), і почате закриття лише смикнуло б слайд під пальцем.
+ */
+function scrollsDown(target: EventTarget | null): boolean {
+  for (let el = target instanceof Element ? target : null; el && el !== stageEl.value; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true
+  }
+  return false
 }
 
 /** Точка відносно центру сцени — система координат усієї геометрії. */
@@ -852,7 +882,7 @@ function onPointerMove(event: PointerEvent) {
   if (samples.length > 24) samples.shift()
 
   if (gesture === 'pending') {
-    if (!decideGesture(dx, dy)) return
+    if (!decideGesture(dx, dy, event)) return
     capture(event)
   }
 
@@ -873,7 +903,7 @@ function onPointerMove(event: PointerEvent) {
  * щось рухати (як у UiCarousel) — горизонталь гортає, вертикаль закриває.
  * Збільшене: будь-який рух — це зсув.
  */
-function decideGesture(dx: number, dy: number): boolean {
+function decideGesture(dx: number, dy: number, event: PointerEvent): boolean {
   if (zoomed.value && zoomEl()) {
     if (Math.hypot(dx, dy) < 3) return false
     gesture = 'pan'
@@ -883,7 +913,7 @@ function decideGesture(dx: number, dy: number): boolean {
     if (axis === null) return false
     if (axis === 'x') {
       gesture = 'swipe'
-    } else if (props.dragToClose) {
+    } else if (props.dragToClose && (event.pointerType === 'mouse' || !scrollsDown(event.target))) {
       gesture = 'close'
       closeDragging.value = true
     } else {
@@ -1008,8 +1038,14 @@ function finishSwipe(distance: number, elapsed: number) {
 function finishClose(dy: number, elapsed: number) {
   const height = stageEl.value?.clientHeight ?? 0
   const velocity = releaseVelocity(samples).y
-  if (shouldCloseOnDrag({ dy, elapsedMs: elapsed, height, velocity })) close()
-  else cancelCloseDrag()
+  if (!shouldCloseOnDrag({ dy, elapsedMs: elapsed, height, velocity })) return cancelCloseDrag()
+  close()
+  // Батько міг лишити галерею відкритою (відмова роутера) — фото не має
+  // зависнути там, де його відпустили. Після закриття таймер уже знято.
+  clearTimeout(refusalTimer)
+  refusalTimer = setTimeout(() => {
+    if (gesture !== 'close') cancelCloseDrag()
+  }, 600)
 }
 
 function finishPan(elapsed: number) {
@@ -1327,7 +1363,8 @@ function syncSlideshow() {
     && props.modelValue
     && !documentHidden.value
     && !zoomed.value
-    && (kind === 'image' || kind === 'custom')
+    // Відео, що не завантажилося, саме не закінчиться — далі веде таймер.
+    && (kind === 'image' || kind === 'custom' || currentFailed.value)
     && (currentLoaded.value || currentFailed.value)
   slideshowTicking.value = ready
   if (!ready) return
@@ -1385,6 +1422,7 @@ const downloadHref = computed(() => {
 const zoomEffect = shallowRef(false)
 /** Фото ще вантажиться, а політ уже заплановано — заглушку не показуємо. */
 const awaitingZoom = shallowRef(false)
+let awaitingTimer: ReturnType<typeof setTimeout> | undefined
 let pendingZoomIn = 0
 
 function easingToken(name: `--${string}`, fallback: string): string {
@@ -1506,7 +1544,7 @@ function runZoomOut(): boolean {
 
 const panelEl = ref<HTMLElement | null>(null)
 const thumbEls = shallowRef<(HTMLElement | null)[]>([])
-const teleportReady = shallowRef(false)
+const teleportReady = useLazyTeleport(() => props.modelValue, close)
 /*
  * Escape — через спільний реєстр шарів, як у Modal і Drawer: він віддає
  * натиск рівно верхньому шару, тож підказка чи меню, відкриті поверх
@@ -1552,6 +1590,8 @@ function rescueFocus() {
 function clearTimers() {
   clearTimeout(idleTimer)
   clearTimeout(slideshowTimer)
+  clearTimeout(refusalTimer)
+  clearTimeout(awaitingTimer)
   clearTapTimer()
   slideshowTimer = undefined
 }
@@ -1621,14 +1661,17 @@ function disconnectStage() {
 // handleClose кличе й onBeforeUnmount — у тому числі для галереї, яку не
 // відкривали: красти фокус на мініатюру тоді не можна.
 let active = false
+/** Сторінку сховав `<KeepAlive>`: блокувати прокрутку й клавіші іншої сторінки не можна. */
+let isPageHidden = false
 
 async function handleOpen() {
+  if (active || isPageHidden) return
   active = true
   layer.activate()
   scrollLock.lock()
   resetForOpen()
   await nextTick()
-  if (!props.modelValue) return
+  if (!active) return
   // Фокус на саму панель, а не на хрестик: стрілки мають гортати одразу,
   // а перший Tab — дійти до першої кнопки, не пропустивши її.
   focusTrap.activate({ initialFocus: null })
@@ -1648,6 +1691,9 @@ async function handleOpen() {
     // секунду після кліку, виглядає як збій, а не як анімація.
     pendingZoomIn = performance.now() + 600
     awaitingZoom.value = true
+    // Політ уже не відбудеться — заглушка має з'явитися зараз, а не разом
+    // із фото: на повільній мережі до того галерея стояла порожня.
+    awaitingTimer = setTimeout(() => (awaitingZoom.value = false), 600)
   }
 }
 
@@ -1744,6 +1790,8 @@ const PAN_STEP = 80
 function onKeydown(event: KeyboardEvent) {
   // defaultPrevented — натиск уже обробив шар вище (меню, поле в панелі дій).
   if (event.defaultPrevented || !props.modelValue || !layer.isTopmost.value) return
+  // ⌘+ і Ctrl+− — масштаб сторінки, Alt+← — «назад» у браузері.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   // Ціль — не обов'язково Element (подію можна диспатчити і на document).
   const target = event.target
   if (target instanceof Element && target.closest('input, textarea, select, video, audio, [contenteditable="true"]')) return
@@ -1805,9 +1853,18 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  teleportReady.value = true
   document.addEventListener('keydown', onKeydown)
   document.addEventListener('visibilitychange', onVisibilityChange)
+  if (props.modelValue) void handleOpen()
+})
+
+onDeactivated(() => {
+  isPageHidden = true
+  handleClose()
+})
+
+onActivated(() => {
+  isPageHidden = false
   if (props.modelValue) void handleOpen()
 })
 
@@ -1865,16 +1922,27 @@ const chromeButton =
   "pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:h-12 pointer-coarse:after:w-12 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']"
 
 defineExpose({
+  /** Попередній слайд. На першому без `loop` не робить нічого. */
   previous,
+  /** Наступний слайд. На останньому без `loop` не робить нічого. */
   next,
+  /** Перехід до слайда за індексом, від нуля. */
   goTo,
+  /** Збільшує на один крок. */
   zoomIn: () => zoomIn(),
+  /** Зменшує на один крок. */
   zoomOut: () => zoomOut(),
+  /** Повертає початковий масштаб. */
   resetZoom,
+  /** Збільшує, а збільшене — повертає до початкового розміру. Як подвійний клік. */
   toggleZoom: () => toggleZoom(),
+  /** Повертає на чверть оберту: `1` — за годинниковою стрілкою, `-1` — проти. */
   rotate,
+  /** Віддзеркалює по горизонталі (`x`) або вертикалі (`y`). */
   flip,
+  /** Запускає або зупиняє показ слайдів. */
   toggleSlideshow,
+  /** Вмикає або вимикає повноекранний режим. */
   toggleFullscreen,
 })
 </script>

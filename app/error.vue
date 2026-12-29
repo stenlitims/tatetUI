@@ -2,7 +2,7 @@
 import type { NuxtError } from '#app'
 import { computed } from 'vue'
 import DocsFooter from '~/components/docs/DocsFooter.vue'
-import DocsLogo from '~/components/docs/DocsLogo.vue'
+import DocsHomeLink from '~/components/docs/DocsHomeLink.vue'
 import UiButton from '~/components/ui/UiButton.vue'
 import UiEmptyState from '~/components/ui/UiEmptyState.vue'
 
@@ -34,13 +34,7 @@ useSeoMeta({ robots: 'noindex' })
 <template>
   <div class="flex min-h-dvh flex-col bg-main text-ink">
     <header class="flex h-[var(--header-height)] items-center border-b border-line bg-card/85 px-4 backdrop-blur">
-      <NuxtLink
-        to="/"
-        class="rounded-control focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label="tatetUI — на головну"
-      >
-        <DocsLogo />
-      </NuxtLink>
+      <DocsHomeLink />
     </header>
 
     <main id="content" class="flex flex-1 items-center justify-center px-4 py-20">

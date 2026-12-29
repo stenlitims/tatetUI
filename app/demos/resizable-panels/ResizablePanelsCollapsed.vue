@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import UiButton from '~/components/ui/UiButton.vue'
+import UiResizablePanels from '~/components/ui/UiResizablePanels.vue'
 
 /*
  * `collapsed`: бічна панель відкривається й закривається, а основна не

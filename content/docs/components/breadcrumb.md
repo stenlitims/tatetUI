@@ -2,6 +2,8 @@
 title: Breadcrumb
 description: Хлібні крихти для вкладеної структури — шлях від кореня до поточного місця.
 component: UiBreadcrumb
+dependsOn:
+  - app/composables/useUiText.ts
 emitDescriptions:
 status: stable
 order: 25
